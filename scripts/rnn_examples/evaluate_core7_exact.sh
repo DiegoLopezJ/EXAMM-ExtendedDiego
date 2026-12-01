@@ -129,7 +129,8 @@ rm -f "$tasks"
 ok=$(echo "$results" | grep -c '^ok$'); failed=$(echo "$results" | grep -c '^failed$')
 summary="$REFACTOR/test_output/node_order_summary.csv"
 echo "folder,status" > "$summary"
-for f in $(find "$EXAMM/test_output" "$REFACTOR/test_output" -name NODE_ORDER.txt 2>/dev/null); do
+# (sort -u: on a Mac both directories are usually the same, and each folder must be counted once)
+for f in $(find "$EXAMM/test_output" "$REFACTOR/test_output" -name NODE_ORDER.txt 2>/dev/null | sort -u); do
     echo "$(dirname "$f"),$(sed 's/^node order: //; s/ (.*//' "$f")" >> "$summary"
 done
 echo "node order per evaluated folder: $summary"
