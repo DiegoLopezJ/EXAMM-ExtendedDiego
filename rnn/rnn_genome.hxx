@@ -122,7 +122,8 @@ class RNN_Genome {
         const vector<vector<vector<double> > >& validation_outputs, int32_t max_sorts, double tolerance,
         double& found_mse
     );
-    // tests only: reorders the nodes as the old code did (k depth sorts) WITHOUT moving the weights
+    // tests only: reorders the nodes as the old code did on Linux (k depth sorts with libstdc++'s std::sort, also on
+    // other platforms) WITHOUT moving the weights
     void reorder_nodes_like_old_examm(int32_t k);
     void sort_edges_by_depth();
     void sort_recurrent_edges_by_depth();

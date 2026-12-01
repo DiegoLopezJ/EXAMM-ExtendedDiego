@@ -64,6 +64,7 @@ using std::map;
 #include "mgu_node.hxx"
 #include "random_dag_node.hxx"
 #include "rnn.hxx"
+#include "rnn/libstdcxx_sort.hxx"
 #include "rnn_genome.hxx"
 #include "rnn_node.hxx"
 #include "time_series/time_series.hxx"
@@ -134,7 +135,12 @@ int32_t RNN_Genome::repair_node_order(
         depth[i] = nodes[i]->get_depth();
     }
     double closest = EXAMM_MAX_DOUBLE;
-    for (int32_t k = 0; k <= max_sorts; k++) {
+    auto by_depth = [&](int32_t a, int32_t b) { return depth[a] < depth[b]; };
+    // the reordering is replayed with GNU libstdc++'s std::sort (libstdcxx_sort.hxx: the files were written on Linux),
+    // then with this platform's std::sort in case a file was written elsewhere; k = 0 is the saved order itself
+    for (int32_t attempt = 0; attempt < 2 * max_sorts + 1; attempt++) {
+        int32_t k = attempt == 0 ? 0 : (attempt - 1) % max_sorts + 1;
+        bool native = attempt > max_sorts;
         // the original order X was depth-sorted, so it has the same depth sequence as the current order Y; replaying
         // k sorts (which only compare depths) on X's positions gives Y[p] = X[order[p]]
         vector<int32_t> order(n);
@@ -142,7 +148,11 @@ int32_t RNN_Genome::repair_node_order(
             order[i] = i;
         }
         for (int32_t s = 0; s < k; s++) {
-            sort(order.begin(), order.end(), [&](int32_t a, int32_t b) { return depth[a] < depth[b]; });
+            if (native) {
+                sort(order.begin(), order.end(), by_depth);
+            } else {
+                libstdcxx_sort(order, by_depth);
+            }
         }
         vector<RNN_Node_Interface*> original(n);
         for (int32_t p = 0; p < n; p++) {
@@ -169,7 +179,7 @@ int32_t RNN_Genome::repair_node_order(
 
 void RNN_Genome::reorder_nodes_like_old_examm(int32_t k) {
     for (int32_t s = 0; s < k; s++) {
-        sort(nodes.begin(), nodes.end(), sort_RNN_Nodes_by_depth());
+        libstdcxx_sort(nodes, sort_RNN_Nodes_by_depth());
     }
 }
 
