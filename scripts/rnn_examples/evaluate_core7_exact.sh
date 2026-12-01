@@ -32,8 +32,11 @@
 #   sbatch --export=ALL,ONLY=ret    scripts/rnn_examples/evaluate_core7_exact.sh    (core7-ret only)
 #   sbatch --export=ALL,ONLY=pareto scripts/rnn_examples/evaluate_core7_exact.sh    (Pareto only)
 # Do not change the locale (LC_ALL / LC_COLLATE) for this job: it decides the file order, as in the original runs.
+# On a Mac (no Slurm): EXAMM_DIR=~/EXAMM-Extended REFACTOR_DIR=~/EXAMM-Extended \
+#   EVALUATE=~/EXAMM-refactor/build/rnn_examples/evaluate_rnn SLURM_NTASKS=$(sysctl -n hw.ncpu) \
+#   bash scripts/rnn_examples/evaluate_core7_exact.sh
 
-module load gcc/11.2.0 openmpi/4.1.6
+command -v module >/dev/null 2>&1 && module load gcc/11.2.0 openmpi/4.1.6   # Anvil; skipped elsewhere (e.g. a Mac)
 
 EXAMM="${EXAMM_DIR:-/anvil/scratch/x-dlopez6/experiments/EXAMM-Extended}"      # data and core7-ret runs
 REFACTOR="${REFACTOR_DIR:-/anvil/scratch/x-dlopez6/experiments/EXAMM-refactor}"  # build and Pareto runs
@@ -120,7 +123,8 @@ export EVALUATE
 
 total=$(wc -l < "$tasks")
 echo "$total evaluations to do ($PARALLEL at a time); $missing item(s) missing"
-results=$(xargs -d '\n' -P "$PARALLEL" -I{} bash -c 'evaluate_one "$1"' _ {} < "$tasks")
+# one task per call; NUL-separated so it works with both GNU (Linux) and BSD (macOS) xargs
+results=$(tr '\n' '\0' < "$tasks" | xargs -0 -n 1 -P "$PARALLEL" bash -c 'evaluate_one "$1"' _)
 rm -f "$tasks"
 ok=$(echo "$results" | grep -c '^ok$'); failed=$(echo "$results" | grep -c '^failed$')
 summary="$REFACTOR/test_output/node_order_summary.csv"
