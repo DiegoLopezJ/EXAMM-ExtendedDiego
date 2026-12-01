@@ -9,10 +9,15 @@
 #SBATCH --mail-user=rsch_lopedieg@kean.edu
 #SBATCH --mail-type=ALL
 #
-# Re-evaluates the core7 genomes with EXACTLY the normalization their search used (evaluate_rnn
-# --normalization_files: the statistics recomputed from the fold's *_train.csv then *_val.csv, the order the job
-# scripts pass them). Genome files written before the full-precision fix store the statistics rounded to 6 digits,
-# so plain evaluate_rnn feeds the networks inputs about 1e-7 off; unstable networks then give different forecasts.
+# Re-evaluates the core7 genomes as their search scored them:
+#   --normalization_files   the normalization statistics recomputed exactly from the fold's *_train.csv then *_val.csv
+#                           (older genome files store them rounded to 6 digits)
+#   --repair_node_order     older genome files can hold their weights in a node order the old code later changed
+#                           (copy() / write_equations() re-sorted equal-depth nodes without moving the weights); the
+#                           order is restored and accepted only if the genome reproduces its stored validation MSE.
+#                           A genome that cannot be repaired gets no forecasts and is reported as failed.
+# Each finished folder records the genome's status in NODE_ORDER.txt; the job ends by writing node_order_summary.csv
+# (in EXAMM-refactor/test_output) with one line per evaluated folder.
 #
 # Writes the forecasts into the same folders the Mac pipeline reads (existing forecasts there are replaced):
 #   core7-ret   EXAMM-Extended/test_output/core7_examm_ret_<F>/<set>/<repeat>/  (final global best genome)
@@ -21,8 +26,8 @@
 #                 evaluation_test_y<Y>/ later test years Y > F        (never retrain)
 #   Pareto      EXAMM-refactor/test_output/core7_examm_ret_pareto_<F>/<set>/<repeat>/  (every front genome + global best)
 #                 evaluation_g<id>_val/, evaluation_g<id>_test/
-# Each finished folder gets a marker file NORMALIZATION_EXACT; a rerun skips those, so resubmitting only redoes what
-# is missing. Runs ${SLURM_NTASKS} evaluations at a time (one evaluate_rnn per core).
+# Each finished folder gets a marker file EVALUATED_EXACT_REPAIRED; a rerun skips those, so resubmitting only redoes
+# what is missing (folders from the earlier version of this job, marked NORMALIZATION_EXACT, are redone). Runs ${SLURM_NTASKS} evaluations at a time (one evaluate_rnn per core).
 #   sbatch scripts/rnn_examples/evaluate_core7_exact.sh                              (both experiments)
 #   sbatch --export=ALL,ONLY=ret    scripts/rnn_examples/evaluate_core7_exact.sh    (core7-ret only)
 #   sbatch --export=ALL,ONLY=pareto scripts/rnn_examples/evaluate_core7_exact.sh    (Pareto only)
@@ -44,15 +49,15 @@ if [ ! -x "$EVALUATE" ]; then
 fi
 # an evaluate_rnn built before the fix silently ignores --normalization_files and would write rounded-normalization
 # forecasts marked as exact
-if ! grep -q "normalization_files" "$EVALUATE"; then
-    echo "$EVALUATE does not support --normalization_files (built before commit 2c115495) -- rebuild it first" >&2
+if ! grep -q "normalization_files" "$EVALUATE" || ! grep -q "repair_node_order" "$EVALUATE"; then
+    echo "$EVALUATE does not support --normalization_files / --repair_node_order -- rebuild it from the latest code" >&2
     exit 1
 fi
 
 # one line per evaluation: genome | output folder | fold data folder (normalization) | evaluated data folder | split
 tasks=$(mktemp)
 add_task() {   # genome out fold_dir data_dir split
-    [ -f "$2/NORMALIZATION_EXACT" ] && return
+    [ -f "$2/EVALUATED_EXACT_REPAIRED" ] && return
     echo "$1|$2|$3|$4|$5" >> "$tasks"
 }
 final_best() { ls "$1"/global_best_genome_*.bin 2>/dev/null | sed 's/.*global_best_genome_\([0-9]*\)\.bin$/\1/' | sort -n | tail -1; }
@@ -99,11 +104,13 @@ evaluate_one() {   # one task line
     "$EVALUATE" --genome_file "$genome" \
         --testing_filenames "$data"/*_${split}.csv \
         --normalization_files "$fold"/*_train.csv "$fold"/*_val.csv \
+        --repair_node_order --repair_validation_files "$fold"/*_val.csv \
         --time_offset 1 --output_directory "$out" \
         --std_message_level ERROR --file_message_level NONE > "$out/evaluate.err" 2>&1
     n=$(ls "$out"/*_${split}_predictions.csv 2>/dev/null | wc -l)
     if [ "$n" -eq "$n_expected" ]; then
-        rm -f "$out/evaluate.err"; touch "$out/NORMALIZATION_EXACT"; echo ok
+        grep "node order:" "$out/evaluate.err" > "$out/NODE_ORDER.txt"
+        rm -f "$out/evaluate.err" "$out/NORMALIZATION_EXACT"; touch "$out/EVALUATED_EXACT_REPAIRED"; echo ok
     else
         echo "FAILED $genome -> $out ($n of $n_expected files): $(head -c 300 "$out/evaluate.err")" >&2; echo failed
     fi
@@ -116,5 +123,12 @@ echo "$total evaluations to do ($PARALLEL at a time); $missing item(s) missing"
 results=$(xargs -d '\n' -P "$PARALLEL" -I{} bash -c 'evaluate_one "$1"' _ {} < "$tasks")
 rm -f "$tasks"
 ok=$(echo "$results" | grep -c '^ok$'); failed=$(echo "$results" | grep -c '^failed$')
+summary="$REFACTOR/test_output/node_order_summary.csv"
+echo "folder,status" > "$summary"
+for f in $(find "$EXAMM/test_output" "$REFACTOR/test_output" -name NODE_ORDER.txt 2>/dev/null); do
+    echo "$(dirname "$f"),$(sed 's/^node order: //; s/ (.*//' "$f")" >> "$summary"
+done
+echo "node order per evaluated folder: $summary"
+echo "  as saved: $(grep -c ',as saved$' "$summary")  repaired: $(grep -c ',REPAIRED$' "$summary")  not repairable: $(grep -c 'NOT REPAIRABLE' "$summary")"
 echo "evaluated $ok, failed $failed, missing $missing (already done before this run were skipped)"
 [ "$failed" -eq 0 ] && [ "$missing" -eq 0 ]

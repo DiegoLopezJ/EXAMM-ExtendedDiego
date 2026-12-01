@@ -47,6 +47,15 @@ NeatSpeciationStrategy* generate_neat_speciation_strategy_from_arguments(
  */
 bool normalize_for_evaluation(const vector<string>& arguments, RNN_Genome* genome, TimeSeriesSets* evaluated);
 
+/**
+ * --repair_node_order --repair_validation_files <the run's validation files>: repairs a genome file written before the
+ * node-order fix (RNN_Genome::repair_node_order), verified against the validation MSE stored in the genome. Call after
+ * normalize_for_evaluation (the validation files are normalized the same way). Prints one status line,
+ * "node order: ...". Returns -2 if not requested, -1 if the genome cannot be repaired (it is left unchanged), else
+ * the number of replayed sorts (0 = the saved order was already right).
+ */
+int32_t repair_node_order_for_evaluation(const vector<string>& arguments, RNN_Genome* genome);
+
 bool is_island_strategy(string strategy_name);
 bool is_neat_strategy(string strategy_name);
 void set_island_transfer_learning_parameters(

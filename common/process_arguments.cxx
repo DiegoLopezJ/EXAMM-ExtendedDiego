@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstdio>
 #include <string>
 using std::string;
 
@@ -369,4 +370,44 @@ bool normalize_for_evaluation(const vector<string>& arguments, RNN_Genome* genom
         evaluated->normalize_avg_std_dev(avgs, std_devs, mins, maxs);
     }
     return recompute;
+}
+
+int32_t repair_node_order_for_evaluation(const vector<string>& arguments, RNN_Genome* genome) {
+    if (!argument_exists(arguments, "--repair_node_order")) {
+        return -2;
+    }
+    vector<string> validation_files;
+    get_argument_vector(arguments, "--repair_validation_files", true, validation_files);
+    int32_t time_offset = 1;
+    get_argument(arguments, "--time_offset", false, time_offset);
+    double tolerance = 1e-6;
+    get_argument(arguments, "--repair_tolerance", false, tolerance);
+
+    TimeSeriesSets* sets = TimeSeriesSets::generate_test(
+        validation_files, genome->get_input_parameter_names(), genome->get_output_parameter_names()
+    );
+    string normalize_type = genome->get_normalize_type();
+    if (normalize_type.compare("min_max") == 0) {
+        sets->normalize_min_max(genome->get_normalize_mins(), genome->get_normalize_maxs());
+    } else if (normalize_type.compare("avg_std_dev") == 0) {
+        sets->normalize_avg_std_dev(
+            genome->get_normalize_avgs(), genome->get_normalize_std_devs(), genome->get_normalize_mins(),
+            genome->get_normalize_maxs()
+        );
+    }
+    vector<vector<vector<double> > > inputs, outputs;
+    sets->export_test_series(time_offset, inputs, outputs);
+    delete sets;
+
+    double stored = genome->get_best_validation_mse(), found = 0.0;
+    int32_t k = genome->repair_node_order(inputs, outputs, 8, tolerance, found);
+    if (k == 0) {
+        printf("node order: as saved (validation MSE %.10g = stored %.10g)\n", found, stored);
+    } else if (k > 0) {
+        printf("node order: REPAIRED (%d sorts replayed; validation MSE %.10g = stored %.10g)\n", k, found, stored);
+    } else {
+        printf("node order: NOT REPAIRABLE (stored validation MSE %.10g, closest candidate %.10g)\n", stored, found);
+    }
+    fflush(stdout);
+    return k;
 }

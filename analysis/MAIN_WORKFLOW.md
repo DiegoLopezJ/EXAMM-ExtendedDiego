@@ -54,3 +54,10 @@ Re-evaluate with the search's exact statistics (evaluate_rnn --normalization_fil
 2. Copy the evaluation_* folders to the Mac, delete results/genome_frontier/ (cached forecasts and trades), then rerun
    core7_main_results.py --pareto, core7_pareto_search_results.py and core7_pareto_search_compare.py.
 Genomes written after the fix store the exact statistics, and plain evaluate_rnn reproduces the search.
+
+## Node-order repair (applies to every genome file written before commit "Keep weights with nodes when re-sorting")
+EXAMM's copy() and write_equations() re-sorted nodes of equal depth (unstable std::sort) without moving the weights, so
+a saved genome with more than ~16 nodes could reload as a different network (core7-ret: 12 of 120 final genomes; none
+of the lowest-validation-MSE choices). evaluate_rnn --repair_node_order --repair_validation_files <the run's val files>
+restores the order and accepts it only if the genome reproduces its stored validation MSE. evaluate_core7_exact.sh
+does this for every genome and writes test_output/node_order_summary.csv. Genomes saved by the fixed code need no repair.

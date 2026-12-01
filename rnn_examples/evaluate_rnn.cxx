@@ -51,6 +51,11 @@ int main(int argc, char** argv) {
 
     // the genome's stored statistics, or with --normalization_files exactly the search's (process_arguments.hxx)
     normalize_for_evaluation(arguments, genome, time_series_sets);
+    // --repair_node_order: genome files written before the node-order fix (process_arguments.hxx)
+    if (repair_node_order_for_evaluation(arguments, genome) == -1) {
+        Log::fatal("ERROR: the genome's weights could not be matched to its nodes; no predictions written\n");
+        exit(3);
+    }
     Log::info("normalized type: %s \n", genome->get_normalize_type().c_str());
 
     int32_t time_offset = 1;

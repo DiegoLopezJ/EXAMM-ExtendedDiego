@@ -80,7 +80,97 @@ string parse_fitness(double fitness) {
 }
 
 void RNN_Genome::sort_nodes_by_depth() {
+    vector<RNN_Node_Interface*> before = nodes;
     sort(nodes.begin(), nodes.end(), sort_RNN_Nodes_by_depth());
+    if (nodes == before) {
+        return;
+    }
+    int32_t n_weights = get_number_weights();
+    if ((int32_t) initial_parameters.size() == n_weights) {
+        initial_parameters = remap_node_parameters(before, initial_parameters);
+    }
+    if ((int32_t) best_parameters.size() == n_weights) {
+        best_parameters = remap_node_parameters(before, best_parameters);
+    }
+}
+
+vector<double> RNN_Genome::remap_node_parameters(
+    const vector<RNN_Node_Interface*>& from, const vector<double>& parameters
+) const {
+    // where each node's weights sit in `parameters` (laid out in the order of `from`)
+    map<int32_t, std::pair<int32_t, int32_t> > slice;  // innovation number -> (offset, count)
+    int32_t offset = 0;
+    for (RNN_Node_Interface* node : from) {
+        int32_t count = node->get_number_weights();
+        slice[node->get_innovation_number()] = {offset, count};
+        offset += count;
+    }
+    vector<double> out;
+    out.reserve(parameters.size());
+    for (RNN_Node_Interface* node : nodes) {
+        auto it = slice.find(node->get_innovation_number());
+        if (it == slice.end() || it->second.second != node->get_number_weights()) {
+            Log::fatal(
+                "ERROR: cannot remap the weights of node %d (not in the source order)\n", node->get_innovation_number()
+            );
+            exit(1);
+        }
+        out.insert(
+            out.end(), parameters.begin() + it->second.first, parameters.begin() + it->second.first + it->second.second
+        );
+    }
+    out.insert(out.end(), parameters.begin() + offset, parameters.end());  // edges and recurrent edges
+    return out;
+}
+
+int32_t RNN_Genome::repair_node_order(
+    const vector<vector<vector<double> > >& validation_inputs,
+    const vector<vector<vector<double> > >& validation_outputs, int32_t max_sorts, double tolerance, double& found_mse
+) {
+    double stored = best_validation_mse;
+    int32_t n = (int32_t) nodes.size();
+    vector<double> depth(n);
+    for (int32_t i = 0; i < n; i++) {
+        depth[i] = nodes[i]->get_depth();
+    }
+    double closest = EXAMM_MAX_DOUBLE;
+    for (int32_t k = 0; k <= max_sorts; k++) {
+        // the original order X was depth-sorted, so it has the same depth sequence as the current order Y; replaying
+        // k sorts (which only compare depths) on X's positions gives Y[p] = X[order[p]]
+        vector<int32_t> order(n);
+        for (int32_t i = 0; i < n; i++) {
+            order[i] = i;
+        }
+        for (int32_t s = 0; s < k; s++) {
+            sort(order.begin(), order.end(), [&](int32_t a, int32_t b) { return depth[a] < depth[b]; });
+        }
+        vector<RNN_Node_Interface*> original(n);
+        for (int32_t p = 0; p < n; p++) {
+            original[order[p]] = nodes[p];
+        }
+        vector<double> candidate = remap_node_parameters(original, best_parameters);
+        double mse = get_mse(candidate, validation_inputs, validation_outputs);
+        if (std::fabs(mse - stored) < std::fabs(closest - stored)) {
+            closest = mse;
+        }
+        if (std::fabs(mse - stored) <= tolerance * std::fabs(stored)) {
+            best_parameters = candidate;
+            if ((int32_t) initial_parameters.size() == get_number_weights()) {
+                initial_parameters = remap_node_parameters(original, initial_parameters);
+            }
+            set_weights(best_parameters);
+            found_mse = mse;
+            return k;
+        }
+    }
+    found_mse = closest;
+    return -1;
+}
+
+void RNN_Genome::reorder_nodes_like_old_examm(int32_t k) {
+    for (int32_t s = 0; s < k; s++) {
+        sort(nodes.begin(), nodes.end(), sort_RNN_Nodes_by_depth());
+    }
 }
 
 void RNN_Genome::sort_edges_by_depth() {
@@ -199,13 +289,19 @@ RNN_Genome* RNN_Genome::copy() {
 
     other->generated_by_map = generated_by_map;
 
-    other->initial_parameters = initial_parameters;
+    // the constructor re-sorted the copied nodes; lay the weights out for that order (the old code copied the vectors
+    // unchanged, which put weights on the wrong nodes whenever nodes of equal depth changed places)
+    other->initial_parameters = (int32_t) initial_parameters.size() == get_number_weights()
+                                    ? other->remap_node_parameters(nodes, initial_parameters)
+                                    : initial_parameters;
 
     other->best_validation_mse = best_validation_mse;
     other->best_validation_mae = best_validation_mae;
     other->best_validation_return = best_validation_return;
     other->selection_score = selection_score;
-    other->best_parameters = best_parameters;
+    other->best_parameters = (int32_t) best_parameters.size() == get_number_weights()
+                                 ? other->remap_node_parameters(nodes, best_parameters)
+                                 : best_parameters;
 
     other->training_loss = training_loss;
     other->checkpoint_metric = checkpoint_metric;

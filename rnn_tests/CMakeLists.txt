@@ -92,3 +92,6 @@ target_link_libraries(test_trading_metric examm_strategy exact_common exact_time
 
 add_executable(test_pareto_search test_pareto_search.cxx)
 target_link_libraries(test_pareto_search examm_strategy exact_common exact_time_series exact_weights examm_nn   ${MYSQL_LIBRARIES} pthread)
+
+add_executable(test_genome_node_order test_genome_node_order.cxx)
+target_link_libraries(test_genome_node_order examm_strategy exact_common exact_time_series exact_weights examm_nn   ${MYSQL_LIBRARIES} pthread)

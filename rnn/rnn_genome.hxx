@@ -100,7 +100,30 @@ class RNN_Genome {
     map<string, double> normalize_std_devs;
 
    public:
+    // sorts the nodes by depth and moves initial_parameters / best_parameters with them (the parameter vectors list
+    // each node's weights in node order, so reordering the nodes alone would put weights on the wrong nodes)
     void sort_nodes_by_depth();
+    // parameters laid out for the node order `from` (same nodes, matched by innovation number), relaid for the
+    // current node order; edge and recurrent-edge weights are unchanged
+    vector<double> remap_node_parameters(const vector<RNN_Node_Interface*>& from, const vector<double>& parameters)
+        const;
+
+    /**
+     * Genome files written before the node-order fix can hold best_parameters in an older node order: EXAMM re-sorted
+     * the nodes (std::sort on depth only, not stable) in copy() and write_equations() without moving the weights.
+     * Nodes are always kept in depth order, so the original order is recovered by replaying k such sorts. Tries
+     * k = 0..max_sorts and accepts the first whose validation MSE reproduces this genome's stored
+     * best_validation_mse (relative tolerance). On success, best_parameters and initial_parameters are relaid and
+     * k is returned; -1 if no k reproduces it (the genome is then left unchanged). found_mse gets the MSE of the
+     * accepted (or, on failure, the closest) candidate.
+     */
+    int32_t repair_node_order(
+        const vector<vector<vector<double> > >& validation_inputs,
+        const vector<vector<vector<double> > >& validation_outputs, int32_t max_sorts, double tolerance,
+        double& found_mse
+    );
+    // tests only: reorders the nodes as the old code did (k depth sorts) WITHOUT moving the weights
+    void reorder_nodes_like_old_examm(int32_t k);
     void sort_edges_by_depth();
     void sort_recurrent_edges_by_depth();
 

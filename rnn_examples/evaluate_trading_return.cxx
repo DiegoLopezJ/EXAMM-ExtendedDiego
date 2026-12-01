@@ -54,6 +54,9 @@ int main(int argc, char** argv) {
         testing_filenames, genome->get_input_parameter_names(), genome->get_output_parameter_names()
     );
     bool exact = normalize_for_evaluation(arguments, genome, time_series_sets);  // --normalization_files
+    if (repair_node_order_for_evaluation(arguments, genome) == -1) {             // --repair_node_order
+        return 3;
+    }
     vector<vector<vector<double> > > inputs, outputs;
     time_series_sets->export_test_series(time_offset, inputs, outputs);
 
