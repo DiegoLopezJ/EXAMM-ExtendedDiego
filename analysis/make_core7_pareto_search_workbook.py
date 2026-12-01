@@ -323,6 +323,21 @@ if size_sheet is not None:
 sheets += [("Pareto repeats", rep, "[L/S 10/10] Every run and test year: the Pareto choice and the two ends of its front"),
            ("Front genomes", fg, "[L/S 10/10] Every genome of every Pareto front: EXAMM's and Python's validation return, "
                                  "test scores")]
+var_s, var_c = RESULTS / f"{OUT}_variants_summary.csv", RESULTS / f"{OUT}_variants.csv"
+if var_s.exists() and var_c.exists():          # core7_pareto_search_variants.py (secondary analysis)
+    vs = pd.read_csv(var_s).rename(columns={"variant": "Choice (SECONDARY: chosen after the main results)"})
+    vc = pd.read_csv(var_c).pivot_table(index=["test_year", "panel"], columns="variant", values="total_return_%",
+                                        sort=False).reset_index()
+    vc = vc.rename(columns={"test_year": "Test year", "panel": "Panel"})
+    sheets.append(("Choice variants", vs, "[L/S 10/10] SECONDARY: other ways of choosing from the same Pareto runs "
+                                          "(1a = the old method on the run-best-MSE genomes, 1b = MSE cap), mean over "
+                                          "the 12 panel-years"))
+    sheets.append(("Variants per cell", vc, "[L/S 10/10] SECONDARY: test net return (%) per panel-year of every "
+                                            "choice variant"))
+    notes.insert(-1, "Choice variants (core7_pareto_search_variants.py, SECONDARY, chosen after the main results): "
+                     "1a = each run offers only its lowest-validation-MSE genome; Pareto pick of those 10 (best case, vs "
+                     "the lowest-MSE one) and the frontier mean (average case, vs the mean of the 10), as the paper's "
+                     "method. 1b = the main choice among genomes within the MSE cap of the panel-year's best.")
 RESULTS.mkdir(exist_ok=True)
 with pd.ExcelWriter(XLSX, engine="openpyxl") as xw:
     for name, df, _ in sheets:
