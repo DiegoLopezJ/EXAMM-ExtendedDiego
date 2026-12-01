@@ -47,6 +47,8 @@ trading code or the forecasts, or the scripts reuse the old trades.
 - `core7_genome_frontier*.py`, `make_genome_frontier_workbook.py` — genome Pareto frontier (`RUN_GENOME_FRONTIER.md`).
 - `core7_pareto_search_results.py`, `core7_pareto_search_compare.py` — the Pareto EXAMM search (validation MSE and
   return) against core7-ret ([`PARETO_SEARCH_PROTOCOL.md`](PARETO_SEARCH_PROTOCOL.md)).
+- `make_core7_pareto_search_workbook.py` — its Excel workbook, `results/core7_pareto_search.xlsx`, in the layout of
+  `core7_main.xlsx` (Summary, Per set, Table 5, Table 8, tests, validation vs test, every run and front genome).
 - `core7_mo_frontier.py` — frontier of the earlier multi-objective EXAMM-MO runs.
 - `core7_frontier.py`, `main_core7.py`, `main_core7_protocol.py`, `make_original_rules_workbook.py`, `core7_table.py`,
   `core7_repeats.py` — the earlier RET protocol (`RET_protocol.md`), rule comparisons and per-repeat results.
