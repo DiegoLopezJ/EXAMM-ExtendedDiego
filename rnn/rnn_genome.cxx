@@ -136,41 +136,54 @@ int32_t RNN_Genome::repair_node_order(
     }
     double closest = EXAMM_MAX_DOUBLE;
     auto by_depth = [&](int32_t a, int32_t b) { return depth[a] < depth[b]; };
-    // the reordering is replayed with GNU libstdc++'s std::sort (libstdcxx_sort.hxx: the files were written on Linux),
-    // then with this platform's std::sort in case a file was written elsewhere; k = 0 is the saved order itself
-    for (int32_t attempt = 0; attempt < 2 * max_sorts + 1; attempt++) {
-        int32_t k = attempt == 0 ? 0 : (attempt - 1) % max_sorts + 1;
-        bool native = attempt > max_sorts;
-        // the original order X was depth-sorted, so it has the same depth sequence as the current order Y; replaying
-        // k sorts (which only compare depths) on X's positions gives Y[p] = X[order[p]]
+    vector<vector<int32_t> > tried;
+    // The reordering is replayed with GNU libstdc++'s std::sort (libstdcxx_sort.hxx: the files were written on Linux),
+    // then with this platform's std::sort in case a file was written elsewhere. A genome can have been re-sorted many
+    // times (EXAMM saved the archive / global best on every request after max_genomes, once per waiting worker), so
+    // each replay sorts again and again until the sequence of orders repeats itself or max_sorts is reached; k = 0 is
+    // the saved order itself. Orders already tried are skipped.
+    for (int32_t method = 0; method < 2; method++) {
         vector<int32_t> order(n);
         for (int32_t i = 0; i < n; i++) {
             order[i] = i;
         }
-        for (int32_t s = 0; s < k; s++) {
-            if (native) {
-                sort(order.begin(), order.end(), by_depth);
-            } else {
-                libstdcxx_sort(order, by_depth);
+        vector<vector<int32_t> > sequence;
+        for (int32_t k = 0; k <= max_sorts; k++) {
+            if (k > 0) {
+                if (method == 1) {
+                    sort(order.begin(), order.end(), by_depth);
+                } else {
+                    libstdcxx_sort(order, by_depth);
+                }
             }
-        }
-        vector<RNN_Node_Interface*> original(n);
-        for (int32_t p = 0; p < n; p++) {
-            original[order[p]] = nodes[p];
-        }
-        vector<double> candidate = remap_node_parameters(original, best_parameters);
-        double mse = get_mse(candidate, validation_inputs, validation_outputs);
-        if (std::fabs(mse - stored) < std::fabs(closest - stored)) {
-            closest = mse;
-        }
-        if (std::fabs(mse - stored) <= tolerance * std::fabs(stored)) {
-            best_parameters = candidate;
-            if ((int32_t) initial_parameters.size() == get_number_weights()) {
-                initial_parameters = remap_node_parameters(original, initial_parameters);
+            if (std::find(sequence.begin(), sequence.end(), order) != sequence.end()) {
+                break;  // the orders repeat from here on
             }
-            set_weights(best_parameters);
-            found_mse = mse;
-            return k;
+            sequence.push_back(order);
+            if (std::find(tried.begin(), tried.end(), order) != tried.end()) {
+                continue;
+            }
+            tried.push_back(order);
+            // the original order X was depth-sorted, so it has the same depth sequence as the current order Y;
+            // replaying k sorts (which only compare depths) on X's positions gives Y[p] = X[order[p]]
+            vector<RNN_Node_Interface*> original(n);
+            for (int32_t p = 0; p < n; p++) {
+                original[order[p]] = nodes[p];
+            }
+            vector<double> candidate = remap_node_parameters(original, best_parameters);
+            double mse = get_mse(candidate, validation_inputs, validation_outputs);
+            if (std::fabs(mse - stored) < std::fabs(closest - stored)) {
+                closest = mse;
+            }
+            if (std::fabs(mse - stored) <= tolerance * std::fabs(stored)) {
+                best_parameters = candidate;
+                if ((int32_t) initial_parameters.size() == get_number_weights()) {
+                    initial_parameters = remap_node_parameters(original, initial_parameters);
+                }
+                set_weights(best_parameters);
+                found_mse = mse;
+                return k;
+            }
         }
     }
     found_mse = closest;

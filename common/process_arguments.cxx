@@ -413,7 +413,9 @@ int32_t repair_node_order_for_evaluation(const vector<string>& arguments, RNN_Ge
     delete sets;
 
     double stored = genome->get_best_validation_mse(), found = 0.0;
-    int32_t k = genome->repair_node_order(inputs, outputs, 8, tolerance, found);
+    int32_t max_sorts = 1000;
+    get_argument(arguments, "--repair_max_sorts", false, max_sorts);
+    int32_t k = genome->repair_node_order(inputs, outputs, max_sorts, tolerance, found);
     if (k == 0) {
         printf("node order: as saved (validation MSE %.10g = stored %.10g)\n", found, stored);
     } else if (k > 0) {

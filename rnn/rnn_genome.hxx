@@ -112,7 +112,8 @@ class RNN_Genome {
      * Genome files written before the node-order fix can hold best_parameters in an older node order: EXAMM re-sorted
      * the nodes (std::sort on depth only, not stable) in copy() and write_equations() without moving the weights.
      * Nodes are always kept in depth order, so the original order is recovered by replaying k such sorts. Tries
-     * k = 0..max_sorts and accepts the first whose validation MSE reproduces this genome's stored
+     * k = 0, 1, 2, ... (until the orders repeat or k = max_sorts) and accepts the first whose validation MSE
+     * reproduces this genome's stored
      * best_validation_mse (relative tolerance). On success, best_parameters and initial_parameters are relaid and
      * k is returned; -1 if no k reproduces it (the genome is then left unchanged). found_mse gets the MSE of the
      * accepted (or, on failure, the closest) candidate.

@@ -66,7 +66,7 @@ int main(int argc, char** argv) {
             ok1 ? "same network" : "CHANGED", after, mse
         );
         // 2. repair of an old-style file: nodes re-sorted k times without moving the weights
-        for (int k : {1, 2, 3}) {
+        for (int k : {1, 2, 3, 12, 40}) {
             RNN_Genome* old = gen->copy();         // aligned (fixed copy)
             old->reorder_nodes_like_old_examm(k);  // the old bug
             char* b2;
@@ -74,7 +74,7 @@ int main(int argc, char** argv) {
             old->write_to_array(&b2, l2);
             RNN_Genome* f = new RNN_Genome(b2, l2);
             double broken = f->get_mse(f->get_best_parameters(), vin, vout), found = 0;
-            int32_t kk = f->repair_node_order(vin, vout, 8, 1e-9, found);
+            int32_t kk = f->repair_node_order(vin, vout, 1000, 1e-9, found);
             double repaired = f->get_mse(f->get_best_parameters(), vin, vout);
             bool ok2 = kk >= 0 && repaired == mse;
             fails += !ok2;
