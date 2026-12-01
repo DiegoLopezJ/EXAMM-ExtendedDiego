@@ -322,16 +322,26 @@ bool normalize_for_evaluation(const vector<string>& arguments, RNN_Genome* genom
         search_arguments.push_back(normalize_type);
         TimeSeriesSets* search_sets = TimeSeriesSets::generate_from_arguments(search_arguments);
 
-        // the recomputed statistics must agree with the genome's (rounded) ones to about 6 digits
+        // the recomputed statistics must agree with the genome's (rounded) ones to about 6 digits. Differences are
+        // measured against each field's range (max - min), not against the value itself: an average that is
+        // essentially zero (e.g. 1e-17 for a column that is already centered) differs between machines and compilers
+        // in its last bits, which is meaningless for the normalization but huge relative to the value. The spread
+        // statistic is compared with itself.
+        map<string, double> exact_mins = search_sets->get_normalize_mins(), exact_maxs = search_sets->get_normalize_maxs();
+        map<string, double> exact_avgs = search_sets->get_normalize_avgs();
+        map<string, double> exact_std_devs = search_sets->get_normalize_std_devs();
         double worst = 0.0;
         string worst_field;
-        auto compare = [&](const map<string, double>& stored, const map<string, double>& exact) {
+        auto compare = [&](const map<string, double>& stored, const map<string, double>& exact, bool own_scale) {
             for (auto& kv : stored) {
                 auto it = exact.find(kv.first);
                 if (it == exact.end()) {
                     continue;
                 }
-                double scale = std::max(std::fabs(it->second), 1e-300);
+                double range = exact_maxs.count(kv.first) && exact_mins.count(kv.first)
+                                   ? std::fabs(exact_maxs[kv.first] - exact_mins[kv.first])
+                                   : 0.0;
+                double scale = std::max(own_scale ? std::fabs(it->second) : std::max(range, std::fabs(it->second)), 1e-300);
                 double rel = std::fabs(kv.second - it->second) / scale;
                 if (rel > worst) {
                     worst = rel;
@@ -339,10 +349,10 @@ bool normalize_for_evaluation(const vector<string>& arguments, RNN_Genome* genom
                 }
             }
         };
-        compare(mins, search_sets->get_normalize_mins());
-        compare(maxs, search_sets->get_normalize_maxs());
-        compare(avgs, search_sets->get_normalize_avgs());
-        compare(std_devs, search_sets->get_normalize_std_devs());
+        compare(mins, exact_mins, false);
+        compare(maxs, exact_maxs, false);
+        compare(avgs, exact_avgs, false);
+        compare(std_devs, exact_std_devs, true);
         if (worst > 1e-4) {
             Log::fatal(
                 "ERROR: the statistics recomputed from --normalization_files differ from the genome's by %g (field "
@@ -352,7 +362,8 @@ bool normalize_for_evaluation(const vector<string>& arguments, RNN_Genome* genom
             exit(1);
         }
         Log::info(
-            "normalization recomputed from %d files (largest relative difference to the genome's stored statistics: "
+            "normalization recomputed from %d files (largest difference to the genome's stored statistics, relative to "
+            "each field's range: "
             "%g)\n",
             (int32_t) normalization_files.size(), worst
         );
