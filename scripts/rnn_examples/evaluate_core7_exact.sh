@@ -42,6 +42,12 @@ PARALLEL="${SLURM_NTASKS:-8}"
 if [ ! -x "$EVALUATE" ]; then
     echo "no $EVALUATE -- build EXAMM-refactor first" >&2; exit 1
 fi
+# an evaluate_rnn built before the fix silently ignores --normalization_files and would write rounded-normalization
+# forecasts marked as exact
+if ! grep -q "normalization_files" "$EVALUATE"; then
+    echo "$EVALUATE does not support --normalization_files (built before commit 2c115495) -- rebuild it first" >&2
+    exit 1
+fi
 
 # one line per evaluation: genome | output folder | fold data folder (normalization) | evaluated data folder | split
 tasks=$(mktemp)
