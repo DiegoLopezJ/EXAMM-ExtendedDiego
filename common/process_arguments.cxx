@@ -327,7 +327,8 @@ bool normalize_for_evaluation(const vector<string>& arguments, RNN_Genome* genom
         // essentially zero (e.g. 1e-17 for a column that is already centered) differs between machines and compilers
         // in its last bits, which is meaningless for the normalization but huge relative to the value. The spread
         // statistic is compared with itself.
-        map<string, double> exact_mins = search_sets->get_normalize_mins(), exact_maxs = search_sets->get_normalize_maxs();
+        map<string, double> exact_mins = search_sets->get_normalize_mins(),
+                            exact_maxs = search_sets->get_normalize_maxs();
         map<string, double> exact_avgs = search_sets->get_normalize_avgs();
         map<string, double> exact_std_devs = search_sets->get_normalize_std_devs();
         double worst = 0.0;
@@ -341,7 +342,8 @@ bool normalize_for_evaluation(const vector<string>& arguments, RNN_Genome* genom
                 double range = exact_maxs.count(kv.first) && exact_mins.count(kv.first)
                                    ? std::fabs(exact_maxs[kv.first] - exact_mins[kv.first])
                                    : 0.0;
-                double scale = std::max(own_scale ? std::fabs(it->second) : std::max(range, std::fabs(it->second)), 1e-300);
+                double scale =
+                    std::max(own_scale ? std::fabs(it->second) : std::max(range, std::fabs(it->second)), 1e-300);
                 double rel = std::fabs(kv.second - it->second) / scale;
                 if (rel > worst) {
                     worst = rel;
