@@ -26,6 +26,8 @@
 #   EXAMM-refactor/test_output/core7_examm_ret_pareto_<YEAR>/<set>/<repeat>/        (CHECKPOINT=mse, the default)
 #   EXAMM-refactor/test_output/core7_examm_ret_pareto_ckret_<YEAR>/<set>/<repeat>/  (CHECKPOINT=return)
 #   sbatch --array=1-4 --export=ALL,YEAR=2022 scripts/base_run/core7_examm_yearly_ret_pareto.sh
+# A new search next to the finished one (own folders, e.g. to get val_ls_sharpe in pareto_front.csv):
+#   sbatch --array=1-4 --export=ALL,YEAR=2022,RUN_TAG=lssharpe scripts/base_run/core7_examm_yearly_ret_pareto.sh
 # Small test first (one set, one repeat, 500 genomes; output ..._test_<YEAR>):
 #   sbatch --array=1 --ntasks=16 -t 0:45:00 --export=ALL,YEAR=2022,PARETO_TEST=1 scripts/base_run/core7_examm_yearly_ret_pareto.sh
 # A folder whose run already finished is skipped, so resubmitting only redoes missing or incomplete repeats.
@@ -44,6 +46,14 @@ case "$CHECKPOINT" in
   return) RUN_NAME="core7_examm_ret_pareto_ckret" ;;
   *)      echo "CHECKPOINT must be mse or return, not '$CHECKPOINT'" >&2; exit 1 ;;
 esac
+# RUN_TAG: a separate output folder for a new search, so finished runs are never skipped or overwritten
+#   RUN_TAG=lssharpe -> core7_examm_ret_pareto_lssharpe_<YEAR> (letters, digits, - and _ only)
+if [ -n "$RUN_TAG" ]; then
+    case "$RUN_TAG" in
+      *[!A-Za-z0-9_-]*) echo "RUN_TAG may contain only letters, digits, - and _, not '$RUN_TAG'" >&2; exit 1 ;;
+    esac
+    RUN_NAME="${RUN_NAME}_${RUN_TAG}"
+fi
 if [ -n "$PARETO_TEST" ]; then
     FOLDERS="15"
     MAX_GENOME=500
