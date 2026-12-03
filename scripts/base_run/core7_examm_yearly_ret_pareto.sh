@@ -34,6 +34,10 @@
 # Small test first (one set, one repeat, 500 genomes; output ..._test_<YEAR>):
 #   sbatch --array=1 --ntasks=16 -t 0:45:00 --export=ALL,YEAR=2022,PARETO_TEST=1 scripts/base_run/core7_examm_yearly_ret_pareto.sh
 # A folder whose run already finished is skipped, so resubmitting only redoes missing or incomplete repeats.
+# On the shared partition (fewer cores, starts sooner), e.g. 64 cores per set:
+#   sbatch -p shared --ntasks=64 -t 36:00:00 --array=1-4 --export=ALL,YEAR=2022,SECOND=ls_sharpe,RUN_TAG=v2 scripts/base_run/core7_examm_yearly_ret_pareto.sh
+# Optional: FOLDERS="15 16 17 18 19" runs only those repeats (split a set over two jobs; same output folders);
+#   RUN_TIMEOUT=240m overrides the per-run limit (default 90 minutes at 128 cores, scaled up for fewer cores).
 
 module load gcc/11.2.0 openmpi/4.1.6
 
@@ -41,7 +45,7 @@ EXAMM="/anvil/scratch/x-dlopez6/experiments/EXAMM-Extended"        # data only
 REFACTOR="/anvil/scratch/x-dlopez6/experiments/EXAMM-refactor"     # build and results
 YEAR="${YEAR:?set YEAR, e.g. sbatch --export=ALL,YEAR=2022 ...}"
 SET="set${SLURM_ARRAY_TASK_ID:-1}"
-FOLDERS="15 16 17 18 19 20 21 22 23 24"
+FOLDERS="${FOLDERS:-15 16 17 18 19 20 21 22 23 24}"
 MAX_GENOME=10000
 CHECKPOINT="${CHECKPOINT:-mse}"
 case "$CHECKPOINT" in
@@ -91,6 +95,10 @@ fi
 INPUT_PARAMETERS="RET RET_CS_IN BA_SPREAD ILLIQUIDITY REV21_1 TURN_RATIO VOL21"
 OUTPUT_PARAMETERS="RET"
 
+# per-run limit: 90 minutes at 128 cores, scaled for fewer (64 cores -> 180m); RUN_TIMEOUT overrides it
+RUN_TIMEOUT="${RUN_TIMEOUT:-$(( 90 * 128 / ${SLURM_NTASKS:-128} ))m}"
+echo "$SET: repeats $FOLDERS on ${SLURM_NTASKS:-4} cores, at most $RUN_TIMEOUT per run"
+
 failed=""
 for FOLDER in $FOLDERS; do
     exp_name="$REFACTOR/test_output/$RUN_NAME/$SET/$FOLDER"
@@ -110,8 +118,8 @@ for FOLDER in $FOLDERS; do
         echo "###-------------------###"
 
         # timeout: safety net in case a crashed run hangs; the return is one extra validation pass per genome
-        # (every epoch with CHECKPOINT=return), so allow more than the MSE runs' 45 minutes
-        time timeout 90m mpirun -np ${SLURM_NTASKS:-4} $REFACTOR/build/mpi/examm_mpi \
+        # (every epoch with CHECKPOINT=return), so allow more than the MSE runs' 45 minutes; fewer cores -> longer
+        time timeout $RUN_TIMEOUT mpirun -np ${SLURM_NTASKS:-4} $REFACTOR/build/mpi/examm_mpi \
         --training_filenames $DATAPATH/*_train.csv \
         --validation_filenames $DATAPATH/*_val.csv \
         --trading_file $TRADING_FILE \
