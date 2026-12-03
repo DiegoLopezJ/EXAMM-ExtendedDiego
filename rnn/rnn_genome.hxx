@@ -66,6 +66,9 @@ class RNN_Genome {
     // validation net return of the trading rule at best_parameters (trading_metric.hxx); -EXAMM_MAX_DOUBLE when not
     // computed (no --trading_file), NaN when undefined
     double best_validation_return;
+    // daily long-short Sharpe of the same weights on the validation forecasts (trading_metric.hxx, reported only,
+    // not a search objective); NaN when not computed
+    double best_validation_ls_sharpe;
     vector<double> best_parameters;
     // multi-objective search: Pareto front + crowding term set by the island (lower is better); not serialized
     double selection_score;
@@ -188,6 +191,7 @@ class RNN_Genome {
     double get_best_validation_mse() const;
     double get_best_validation_mae() const;
     double get_best_validation_return() const;
+    double get_best_validation_ls_sharpe() const;
 
     // RET forecasts of every validation series turned into raw-return forecasts and traded with the paper's
     // long-short rule (trading_metric.hxx, the process-wide validation trading data); the net return, e.g.
@@ -195,6 +199,17 @@ class RNN_Genome {
     double get_trading_return(
         const vector<double>& parameters, const vector<vector<vector<double> > >& inputs,
         const vector<vector<vector<double> > >& outputs
+    );
+    // the daily long-short Sharpe of the same raw-return forecasts (trading_metric.hxx long_short_sharpe); NaN if a
+    // forecast is not finite; exits if no trading data are configured
+    double get_trading_ls_sharpe(
+        const vector<double>& parameters, const vector<vector<vector<double> > >& inputs,
+        const vector<vector<vector<double> > >& outputs
+    );
+    // the raw-return validation forecasts used by both; false if one is not finite
+    bool get_raw_trading_forecasts(
+        const vector<double>& parameters, const vector<vector<vector<double> > >& inputs,
+        const vector<vector<vector<double> > >& outputs, vector<vector<double> >& raw
     );
     // the value of one validation metric, oriented so that lower is better (MSE, MAE, -return); unset metrics are
     // EXAMM_MAX_DOUBLE (worst)
@@ -207,9 +222,10 @@ class RNN_Genome {
     void set_selection_score(double score);
     // sets the recorded validation results of the kept weights (for tests and tools that score genomes elsewhere)
     void set_validation_scores(double mse, double mae, double validation_return);
+    void set_validation_ls_sharpe(double ls_sharpe);
 
     // after training: the validation return of the kept weights (if trading data are configured), unless the
-    // checkpoint already tracked it
+    // checkpoint already tracked it, and their daily long-short Sharpe
     void finish_validation_return(
         const vector<vector<vector<double> > >& validation_inputs,
         const vector<vector<vector<double> > >& validation_outputs

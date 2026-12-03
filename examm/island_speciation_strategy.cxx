@@ -25,6 +25,7 @@ using std::string;
 #include "examm.hxx"
 #include "island_speciation_strategy.hxx"
 #include "rnn/rnn_genome.hxx"
+#include "rnn/trading_metric.hxx"
 
 /**
  *
@@ -683,6 +684,11 @@ void IslandSpeciationStrategy::save_pareto_archive(string output_path) {
     for (EvaluationMetric metric : get_search_objectives()) {
         front << ",val_" << evaluation_metric_name(metric);
     }
+    // reported, not a search objective: the daily long-short Sharpe of the same kept weights (trading_metric.hxx)
+    bool with_ls_sharpe = get_validation_trading_data() != nullptr;
+    if (with_ls_sharpe) {
+        front << ",val_ls_sharpe";
+    }
     front << ",enabled_nodes,enabled_edges,enabled_recurrent_edges" << endl;
     for (RNN_Genome* g : pareto_archive) {
         string name = output_path + "/pareto_genome_" + to_string(g->get_generation_id());
@@ -694,6 +700,9 @@ void IslandSpeciationStrategy::save_pareto_archive(string output_path) {
         for (EvaluationMetric metric : get_search_objectives()) {
             double value = g->get_objective_value(metric);
             front << "," << (metric == EvaluationMetric::RETURN ? -value : value);
+        }
+        if (with_ls_sharpe) {
+            front << "," << g->get_best_validation_ls_sharpe();
         }
         front << "," << g->get_enabled_node_count() << "," << g->get_enabled_edge_count() << ","
               << g->get_enabled_recurrent_edge_count() << endl;

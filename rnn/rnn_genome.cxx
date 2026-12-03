@@ -214,6 +214,7 @@ RNN_Genome::RNN_Genome(
     best_validation_mse = EXAMM_MAX_DOUBLE;
     best_validation_mae = EXAMM_MAX_DOUBLE;
     best_validation_return = -EXAMM_MAX_DOUBLE;
+    best_validation_ls_sharpe = NAN;
     selection_score = 0.0;
 
     training_loss = default_training_loss();
@@ -321,6 +322,7 @@ RNN_Genome* RNN_Genome::copy() {
     other->best_validation_mse = best_validation_mse;
     other->best_validation_mae = best_validation_mae;
     other->best_validation_return = best_validation_return;
+    other->best_validation_ls_sharpe = best_validation_ls_sharpe;
     other->selection_score = selection_score;
     other->best_parameters = (int32_t) best_parameters.size() == get_number_weights()
                                  ? other->remap_node_parameters(nodes, best_parameters)
@@ -1155,6 +1157,10 @@ double RNN_Genome::get_best_validation_return() const {
     return best_validation_return;
 }
 
+double RNN_Genome::get_best_validation_ls_sharpe() const {
+    return best_validation_ls_sharpe;
+}
+
 double RNN_Genome::get_objective_value(EvaluationMetric metric) const {
     switch (metric) {
         case EvaluationMetric::MAE:
@@ -1203,6 +1209,10 @@ void RNN_Genome::set_validation_scores(double mse, double mae, double validation
     best_validation_return = validation_return;
 }
 
+void RNN_Genome::set_validation_ls_sharpe(double ls_sharpe) {
+    best_validation_ls_sharpe = ls_sharpe;
+}
+
 double RNN_Genome::denormalize_output(int32_t output_index, double value) const {
     // the same arithmetic as TimeSeriesSets::denormalize, so forecasts match evaluate_rnn's prediction files
     const string& field_name = output_parameter_names[output_index];
@@ -1223,13 +1233,13 @@ double RNN_Genome::denormalize_output(int32_t output_index, double value) const 
     return value;  // "none" (or not set)
 }
 
-double RNN_Genome::get_trading_return(
+bool RNN_Genome::get_raw_trading_forecasts(
     const vector<double>& parameters, const vector<vector<vector<double> > >& inputs,
-    const vector<vector<vector<double> > >& outputs
+    const vector<vector<vector<double> > >& outputs, vector<vector<double> >& raw
 ) {
     const TradingData* data = get_validation_trading_data();
     if (data == nullptr) {
-        Log::fatal("ERROR: the trading return was requested but no trading data are configured (--trading_file)\n");
+        Log::fatal("ERROR: a trading score was requested but no trading data are configured (--trading_file)\n");
         exit(1);
     }
     if (inputs.size() != data->stocks.size()) {
@@ -1240,12 +1250,12 @@ double RNN_Genome::get_trading_return(
         exit(1);
     }
     if (output_parameter_names.size() != 1) {
-        Log::fatal("ERROR: the trading return needs exactly one output parameter (the return forecast)\n");
+        Log::fatal("ERROR: the trading scores need exactly one output parameter (the return forecast)\n");
         exit(1);
     }
 
     vector<vector<double> > predictions = get_predictions(parameters, inputs, outputs);
-    vector<vector<double> > raw(predictions.size());
+    raw.assign(predictions.size(), vector<double>());
     for (int32_t i = 0; i < (int32_t) predictions.size(); i++) {
         if (predictions[i].size() > data->prices[i].size()) {
             Log::fatal(
@@ -1258,26 +1268,59 @@ double RNN_Genome::get_trading_return(
         for (int32_t t = 0; t < (int32_t) predictions[i].size(); t++) {
             double forecast = denormalize_output(0, predictions[i][t]) * data->ret_iqr + data->ret_median;
             if (!std::isfinite(forecast)) {
-                return NAN;
+                return false;
             }
             raw[i][t] = forecast;
         }
     }
+    return true;
+}
+
+double RNN_Genome::get_trading_return(
+    const vector<double>& parameters, const vector<vector<vector<double> > >& inputs,
+    const vector<vector<vector<double> > >& outputs
+) {
+    vector<vector<double> > raw;
+    if (!get_raw_trading_forecasts(parameters, inputs, outputs, raw)) {
+        return NAN;
+    }
+    const TradingData* data = get_validation_trading_data();
     return paper_long_short(raw, data->prices, data->costs, get_trading_k(), true, data->stocks).total_return;
+}
+
+double RNN_Genome::get_trading_ls_sharpe(
+    const vector<double>& parameters, const vector<vector<vector<double> > >& inputs,
+    const vector<vector<vector<double> > >& outputs
+) {
+    vector<vector<double> > raw;
+    if (!get_raw_trading_forecasts(parameters, inputs, outputs, raw)) {
+        return NAN;
+    }
+    const TradingData* data = get_validation_trading_data();
+    return long_short_sharpe(raw, data->prices, get_trading_k(), data->stocks);
 }
 
 void RNN_Genome::finish_validation_return(
     const vector<vector<vector<double> > >& validation_inputs,
     const vector<vector<vector<double> > >& validation_outputs
 ) {
-    if (checkpoint_metric == EvaluationMetric::RETURN) {
-        return;  // tracked at every checkpoint
+    const TradingData* data = get_validation_trading_data();
+    if (data == nullptr) {
+        if (checkpoint_metric != EvaluationMetric::RETURN) {
+            best_validation_return = -EXAMM_MAX_DOUBLE;
+        }
+        best_validation_ls_sharpe = NAN;
+        return;
     }
-    if (get_validation_trading_data() != nullptr) {
-        best_validation_return = get_trading_return(best_parameters, validation_inputs, validation_outputs);
-    } else {
-        best_validation_return = -EXAMM_MAX_DOUBLE;
+    // one forward pass for both scores of the kept weights
+    vector<vector<double> > raw;
+    bool finite = get_raw_trading_forecasts(best_parameters, validation_inputs, validation_outputs, raw);
+    if (checkpoint_metric != EvaluationMetric::RETURN) {  // otherwise tracked at every checkpoint
+        best_validation_return = finite ? paper_long_short(raw, data->prices, data->costs, get_trading_k(), true,
+                                                           data->stocks).total_return
+                                        : NAN;
     }
+    best_validation_ls_sharpe = finite ? long_short_sharpe(raw, data->prices, get_trading_k(), data->stocks) : NAN;
 }
 
 void forward_pass_thread_regression(
@@ -1511,6 +1554,7 @@ void RNN_Genome::backpropagate_stochastic(
                 this->best_validation_mse = NAN;
                 this->best_validation_mae = NAN;
                 this->best_validation_return = NAN;
+                this->best_validation_ls_sharpe = NAN;
                 return;
             }
 
@@ -3920,17 +3964,20 @@ void RNN_Genome::read_from_stream(istream& bin_istream) {
 // The evaluation policies are appended after everything else, behind a marker, so genome files written before
 // they existed still load (with the original MSE / MSE / MSE behavior), and older readers ignore the extra bytes.
 //   "EVL1": training loss name, checkpoint metric, fitness metric
-//   "EVL2": the same + the validation return of the kept weights (written now)
+//   "EVL2": the same + the validation return of the kept weights
+//   "EVL3": the same + their daily long-short Sharpe (written now)
 // EXAMM-MO genomes (examm-mo-original) carry their own block ("MOBJ" + its second objective) at the same place;
 // it is skipped, so their files load here as ordinary single-objective genomes.
 static const int32_t EVALUATION_POLICIES_MARKER_V1 = 0x45564C31;  // "EVL1"
 static const int32_t EVALUATION_POLICIES_MARKER_V2 = 0x45564C32;  // "EVL2"
+static const int32_t EVALUATION_POLICIES_MARKER_V3 = 0x45564C33;  // "EVL3"
 
 void RNN_Genome::read_evaluation_policies(istream& bin_istream) {
     training_loss = default_training_loss();
     checkpoint_metric = EvaluationMetric::MSE;
     fitness_metric = EvaluationMetric::MSE;
     best_validation_return = -EXAMM_MAX_DOUBLE;
+    best_validation_ls_sharpe = NAN;
 
     std::streampos start = bin_istream.tellg();
     char tag[4];
@@ -3948,7 +3995,8 @@ void RNN_Genome::read_evaluation_policies(istream& bin_istream) {
     start = bin_istream.tellg();
     int32_t marker = 0;
     bin_istream.read((char*) &marker, sizeof(int32_t));
-    if (!bin_istream || (marker != EVALUATION_POLICIES_MARKER_V1 && marker != EVALUATION_POLICIES_MARKER_V2)) {
+    if (!bin_istream || (marker != EVALUATION_POLICIES_MARKER_V1 && marker != EVALUATION_POLICIES_MARKER_V2
+                         && marker != EVALUATION_POLICIES_MARKER_V3)) {
         // an older genome: nothing more to read; leave the stream where it was
         bin_istream.clear();
         if (start != std::streampos(-1)) {
@@ -3964,8 +4012,12 @@ void RNN_Genome::read_evaluation_policies(istream& bin_istream) {
     bin_istream.read((char*) &checkpoint_value, sizeof(int32_t));
     bin_istream.read((char*) &fitness_value, sizeof(int32_t));
     double validation_return = -EXAMM_MAX_DOUBLE;
-    if (marker == EVALUATION_POLICIES_MARKER_V2) {
+    double validation_ls_sharpe = NAN;
+    if (marker == EVALUATION_POLICIES_MARKER_V2 || marker == EVALUATION_POLICIES_MARKER_V3) {
         bin_istream.read((char*) &validation_return, sizeof(double));
+    }
+    if (marker == EVALUATION_POLICIES_MARKER_V3) {
+        bin_istream.read((char*) &validation_ls_sharpe, sizeof(double));
     }
 
     if (!bin_istream) {
@@ -3989,6 +4041,7 @@ void RNN_Genome::read_evaluation_policies(istream& bin_istream) {
     checkpoint_metric = (EvaluationMetric) checkpoint_value;
     fitness_metric = (EvaluationMetric) fitness_value;
     best_validation_return = validation_return;
+    best_validation_ls_sharpe = validation_ls_sharpe;
     Log::debug(
         "evaluation policies: training loss %s, checkpoint %s, fitness %s\n", loss_name.c_str(),
         evaluation_metric_name(checkpoint_metric).c_str(), evaluation_metric_name(fitness_metric).c_str()
@@ -3996,7 +4049,7 @@ void RNN_Genome::read_evaluation_policies(istream& bin_istream) {
 }
 
 void RNN_Genome::write_evaluation_policies(ostream& bin_ostream) {
-    int32_t marker = EVALUATION_POLICIES_MARKER_V2;
+    int32_t marker = EVALUATION_POLICIES_MARKER_V3;
     bin_ostream.write((char*) &marker, sizeof(int32_t));
     write_binary_string(bin_ostream, training_loss->get_name(), "training_loss");
     int32_t checkpoint_value = (int32_t) checkpoint_metric;
@@ -4004,6 +4057,7 @@ void RNN_Genome::write_evaluation_policies(ostream& bin_ostream) {
     bin_ostream.write((char*) &checkpoint_value, sizeof(int32_t));
     bin_ostream.write((char*) &fitness_value, sizeof(int32_t));
     bin_ostream.write((char*) &best_validation_return, sizeof(double));
+    bin_ostream.write((char*) &best_validation_ls_sharpe, sizeof(double));
 }
 
 void RNN_Genome::write_to_array(char** bytes, int32_t& length) {
@@ -4625,6 +4679,7 @@ void RNN_Genome::transfer_to(
     best_validation_mse = EXAMM_MAX_DOUBLE;
     best_validation_mae = EXAMM_MAX_DOUBLE;
     best_validation_return = -EXAMM_MAX_DOUBLE;
+    best_validation_ls_sharpe = NAN;
 
     get_mu_sigma(best_parameters, mu, sigma);
     Log::info("after transfer, mu: %lf, sigma: %lf\n", mu, sigma);

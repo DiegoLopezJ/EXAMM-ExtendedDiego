@@ -12,7 +12,8 @@ For each genome given, on its fold's validation year:
 Usage (from the EXAMM-Extended directory; needs the Financial_toolbox files, here analysis/):
     python3 analysis/check_cpp_trading_metric.py                       # every genome found in test_output (RET folds)
     python3 analysis/check_cpp_trading_metric.py --limit 5 --k 10
-Exits with status 1 if a C++ return differs from the Python one on identical forecasts.
+Also checks the daily long-short Sharpe (pareto_front.csv's val_ls_sharpe) against a numpy version (1e-9).
+Exits with status 1 if a C++ return or LS Sharpe differs from the Python one on identical forecasts.
 """
 import argparse
 import contextlib
@@ -58,6 +59,21 @@ def python_return(forecasts, trading, k):
     return float(np.prod(1 + daily)) - 1, trades     # as core7_main_results.total_return (fraction)
 
 
+def python_ls_sharpe(forecasts, trading, k):
+    """Daily long-short Sharpe (pareto_front.csv's val_ls_sharpe; core7_metric_predictiveness.py's val_ls_sharpe):
+    each day the mean realized return of the k highest forecasts minus the k lowest, no costs, no sign check;
+    mean / population std * sqrt(252). Realized return of day t = price[t+1] / price[t] - 1."""
+    names = sorted(forecasts)
+    F = np.column_stack([np.asarray(forecasts[n], dtype=float) for n in names])
+    P = np.column_stack([trading[f"PRC_{n}"].to_numpy(dtype=float) for n in names])
+    n = min(len(F), len(P) - 1)
+    R = P[1:n + 1] / P[:n] - 1
+    order = np.argsort(F[:n], axis=1, kind="stable")
+    spread = (np.take_along_axis(R, order[:, -k:], axis=1).mean(axis=1)
+              - np.take_along_axis(R, order[:, :k], axis=1).mean(axis=1))
+    return float(spread.mean() / spread.std() * np.sqrt(252))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--examm", default=".", help="EXAMM-Extended directory")
@@ -80,7 +96,7 @@ def main():
     if not genomes:
         sys.exit("no genomes found under test_output/core7_examm_ret_<Y>/<set>/<repeat>/")
 
-    worst, failures, rows = 0.0, 0, []
+    worst, worst_ls, failures, rows = 0.0, 0.0, 0, []
     for g in genomes:
         repeat_dir = os.path.dirname(g)
         s = os.path.basename(os.path.dirname(repeat_dir))
@@ -108,7 +124,11 @@ def main():
         py_same, trades = python_return({n: F[n].to_numpy() for n in F.columns}, trading, a.k)
         diff = abs(cpp - py_same)
         worst = max(worst, diff)
-        ok = diff <= a.tolerance
+        cpp_ls = float(printed.get("ls_sharpe", "nan"))
+        py_ls = python_ls_sharpe({n: F[n].to_numpy() for n in F.columns}, trading, a.k)
+        ls_diff = abs(cpp_ls - py_ls) if "ls_sharpe" in printed else 0.0   # older binaries do not print it
+        worst_ls = max(worst_ls, ls_diff)
+        ok = diff <= a.tolerance and ls_diff <= 1e-9
         failures += not ok
 
         # the Python pipeline's own forecasts (evaluate_rnn's 6-digit files), if they exist
@@ -124,12 +144,13 @@ def main():
             py_pipeline, _ = python_return(P, trading, a.k)
 
         rows.append({"genome": os.path.relpath(g, root), "cpp_%": cpp * 100, "python_same_forecasts_%": py_same * 100,
-                     "abs_diff": diff, "python_pipeline_%": py_pipeline * 100, "days_traded": trades, "ok": ok})
+                     "abs_diff": diff, "cpp_ls_sharpe": cpp_ls, "python_ls_sharpe": py_ls, "python_pipeline_%": py_pipeline * 100, "days_traded": trades, "ok": ok})
         print(f"{'ok  ' if ok else 'FAIL'} {os.path.relpath(g, root)}: C++ {cpp * 100:+.6f} %  "
               f"Python {py_same * 100:+.6f} %  (diff {diff:.1e})  pipeline forecasts {py_pipeline * 100:+.6f} %  "
-              f"traded {trades} days")
+              f"traded {trades} days; LS Sharpe C++ {cpp_ls:+.6f} Python {py_ls:+.6f}")
 
-    print(f"\n{len(rows)} genome(s) checked, largest C++ vs Python difference {worst:.2e}, {failures} failure(s)")
+    print(f"\n{len(rows)} genome(s) checked, largest C++ vs Python difference {worst:.2e} (return), "
+          f"{worst_ls:.2e} (LS Sharpe), {failures} failure(s)")
     sys.exit(1 if failures else 0)
 
 

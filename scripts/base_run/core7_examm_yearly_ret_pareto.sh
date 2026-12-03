@@ -19,7 +19,9 @@
 # Training is MSE. Checkpoint selection (which epoch's weights each network keeps) is the lowest validation MSE,
 # unless CHECKPOINT=return is exported. Fitness for the global best genome / extinction ranking / fitness_log.csv is
 # the first objective, validation MSE. Each run also saves its Pareto archive: pareto_genome_<id>.bin (+ .gv, .txt)
-# and pareto_front.csv (genome_id, val_mse, val_return, sizes), next to global_best_genome_<id>.bin.
+# and pareto_front.csv (genome_id, val_mse, val_return, val_ls_sharpe, sizes), next to global_best_genome_<id>.bin.
+# val_ls_sharpe is REPORTED only (not an objective): the daily long-short Sharpe of the same kept weights on the
+# validation year (top 10 minus bottom 10 every day, no costs, no sign check; builds after "Report val_ls_sharpe").
 # Uses the EXAMM-refactor build; reads the data from EXAMM-Extended; writes its results to
 #   EXAMM-refactor/test_output/core7_examm_ret_pareto_<YEAR>/<set>/<repeat>/        (CHECKPOINT=mse, the default)
 #   EXAMM-refactor/test_output/core7_examm_ret_pareto_ckret_<YEAR>/<set>/<repeat>/  (CHECKPOINT=return)

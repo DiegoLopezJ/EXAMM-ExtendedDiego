@@ -38,6 +38,19 @@ TradingResult paper_long_short(
     double initial_capital = 1000.0
 );
 
+/**
+ * The daily long-short Sharpe (a REPORTED score, not used by the search): every day t = 0 .. n-1 (n = forecast days,
+ * forecast t made at the close of day t for the return t -> t+1), the equal-weighted return of the k highest
+ * forecasts minus that of the k lowest, with the realized return of a stock = prices[t+1] / prices[t] - 1; no costs,
+ * no sign check, no compounding. Sharpe = mean / standard deviation (population) * sqrt(days_per_year).
+ * The same as Financial_toolbox's core7_metric_predictiveness.py (val_ls_sharpe). Ties by stock name.
+ * Every stock needs n + 1 prices. NaN if fewer than two days or the spread never varies.
+ */
+double long_short_sharpe(
+    const vector<vector<double> >& raw_forecasts, const vector<vector<double> >& prices, int32_t k,
+    const vector<string>& stock_names, double days_per_year = 252.0
+);
+
 // Prices, costs and forecast scaling for the validation series, in validation-series order.
 struct TradingData {
     vector<string> stocks;           // stock of each validation series

@@ -28,6 +28,7 @@ using std::vector;
 #include "rnn/evaluation_metric.hxx"
 #include "rnn/generate_nn.hxx"
 #include "rnn/rnn_genome.hxx"
+#include "rnn/trading_metric.hxx"
 #include "weights/weight_rules.hxx"
 
 static int32_t failures = 0, checks = 0;
@@ -177,6 +178,7 @@ static void test_archive(const string& directory) {
     IslandSpeciationStrategy* strategy = make_strategy(seed);
     for (int32_t i = 0; i < 60; i++) {
         RNN_Genome* g = make_genome(i, p[i].first, p[i].second);
+        g->set_validation_ls_sharpe(0.5 * i);
         strategy->insert_genome(g);
         delete g;
     }
@@ -206,6 +208,33 @@ static void test_archive(const string& directory) {
         }
     }
     check(rows == (int32_t) front.size() && returns_ok, "pareto_front.csv: one row per genome, MSE and net return");
+
+    // with trading data configured: the reported daily long-short Sharpe in its own column (not an objective)
+    TradingData data;
+    data.stocks = {"A", "B"};
+    data.prices = {{100, 101}, {100, 99}};
+    data.costs = {{0, 0}, {0, 0}};
+    set_validation_trading_data(data, 1);
+    string with_ls = directory + "/with_ls";
+    mkdir(with_ls.c_str(), 0755);
+    strategy->save_pareto_archive(with_ls);
+    std::ifstream in_ls(with_ls + "/pareto_front.csv");
+    std::getline(in_ls, header);
+    check(
+        header == "genome_id,val_mse,val_return,val_ls_sharpe,enabled_nodes,enabled_edges,enabled_recurrent_edges",
+        "pareto_front.csv with trading data: val_ls_sharpe column after the objectives"
+    );
+    bool ls_ok = true;
+    rows = 0;
+    while (std::getline(in_ls, row)) {
+        int32_t id;
+        double mse, ret, ls;
+        if (sscanf(row.c_str(), "%d,%lf,%lf,%lf", &id, &mse, &ret, &ls) == 4) {
+            ls_ok = ls_ok && std::fabs(ls - 0.5 * id) < 1e-8 && std::fabs(ret - p[id].second) < 1e-8;
+            rows++;
+        }
+    }
+    check(rows == (int32_t) front.size() && ls_ok, "pareto_front.csv: each genome's LS Sharpe, objectives unchanged");
     delete strategy;
 
     // with a cap: never more than the cap, all non-dominated, the two ends kept

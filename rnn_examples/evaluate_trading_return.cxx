@@ -5,7 +5,7 @@
 //   evaluate_trading_return --genome_file <bin> --testing_filenames <dir>/*_val.csv --time_offset 1
 //                           --trading_file <dir>/trading_validation.csv [--trading_k 10] [--write_forecasts <csv>]
 //
-// Prints the net return (and the days traded). --write_forecasts saves the raw forecasts at full precision (one
+// Prints the net return (and the days traded) and the daily long-short Sharpe (pareto_front.csv's val_ls_sharpe). --write_forecasts saves the raw forecasts at full precision (one
 // column per stock) so analysis/check_cpp_trading_metric.py can trade the same numbers with paper_long_short.py.
 
 #include <cstdio>
@@ -99,6 +99,9 @@ int main(int argc, char** argv) {
 
     printf("trading_return %.17g\n", through_genome);
     printf("trading_return_direct %.17g\n", result.total_return);
+    double ls_sharpe = genome->get_trading_ls_sharpe(parameters, inputs, outputs);
+    printf("ls_sharpe %.17g\n", ls_sharpe);
+    printf("ls_sharpe_direct %.17g\n", long_short_sharpe(raw, data.prices, k, data.stocks));
     printf("days_traded %d of %d\n", result.days_traded, result.days > 0 ? result.days - 1 : 0);
     printf("validation_mse %.17g\n", genome->get_mse(parameters, inputs, outputs));
     printf("normalization %s\n", exact ? "recomputed from --normalization_files" : "the genome's stored statistics");

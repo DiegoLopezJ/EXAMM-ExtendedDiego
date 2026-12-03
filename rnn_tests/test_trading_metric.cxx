@@ -143,6 +143,23 @@ static void test_ties_by_name() {
     check(close(r.total_return, expected), "ties broken by stock name: long C, short B");
 }
 
+static void test_ls_sharpe() {
+    // 2 stocks, k = 1; day 0: A forecast higher (A +10 %, B +5 %: spread +0.05); day 1: B higher (B 0 %, A +10 %:
+    // spread -0.10); mean -0.025, population std 0.075 -> Sharpe -sqrt(252) / 3
+    Matrix f = {{0.01, -0.01}, {0.0, 0.01}};
+    Matrix p = {{100, 110, 121}, {100, 105, 105}};
+    vector<string> names = {"A", "B"};
+    double s = long_short_sharpe(f, p, 1, names);
+    check(close(s, -std::sqrt(252.0) / 3.0, 1e-12), "LS Sharpe: hand-worked case");
+    check(close(long_short_sharpe(f, p, 1, names, 1.0), -1.0 / 3.0, 1e-12), "LS Sharpe: days_per_year scaling");
+    // scaling all forecasts or shifting them changes nothing (only the order matters, no sign check)
+    Matrix shifted = {{0.51, 0.49}, {0.5, 0.51}};
+    check(long_short_sharpe(shifted, p, 1, names) == s, "LS Sharpe: forecast level does not matter");
+    Matrix flat = {{100, 101, 102.01}, {100, 101, 102.01}};
+    check(std::isnan(long_short_sharpe(f, flat, 1, names)), "LS Sharpe: NaN when the spread never varies");
+    check(std::isnan(long_short_sharpe(f, p, 2, names)), "LS Sharpe: NaN when 2k > stocks");
+}
+
 static Matrix random_matrix(std::mt19937& g, int32_t rows, int32_t cols, double lo, double hi) {
     std::uniform_real_distribution<double> u(lo, hi);
     Matrix m(rows, vector<double>(cols));
@@ -201,6 +218,11 @@ static void test_genome(WeightRules* weight_rules) {
     check(
         genome->get_trading_return(w, vin, vout) == direct, "genome trading return = paper_long_short on its forecasts"
     );
+    double direct_ls = long_short_sharpe(raw, data.prices, 2, stock_names);
+    check(
+        genome->get_trading_ls_sharpe(w, vin, vout) == direct_ls && std::isfinite(direct_ls),
+        "genome LS Sharpe = long_short_sharpe on its forecasts"
+    );
 
     // candidates: A has the lower validation MSE, B the higher return
     vector<vector<double> > cand;
@@ -239,18 +261,28 @@ static void test_genome(WeightRules* weight_rules) {
         check(x->get_best_validation_return() == ret[kept], tag + ": recorded return is that of the kept weights");
         check(x->get_best_validation_mse() == mse[kept], tag + ": recorded MSE is that of the kept weights");
         check(x->get_fitness() == -ret[kept], tag + ": return fitness = -validation return (lower is better)");
+        check(
+            x->get_best_validation_ls_sharpe() == genome->get_trading_ls_sharpe(cand[kept], vin, vout),
+            tag + ": recorded LS Sharpe is that of the kept weights"
+        );
 
         RNN_Genome* y = round_trip(x);
         check(
             y->get_best_validation_return() == x->get_best_validation_return() && y->get_fitness() == x->get_fitness()
+                && y->get_best_validation_ls_sharpe() == x->get_best_validation_ls_sharpe()
                 && y->get_checkpoint_metric() == checkpoint && y->get_fitness_metric() == EvaluationMetric::RETURN,
-            tag + ": return, metrics and fitness survive serialization (MPI path)"
+            tag + ": return, LS Sharpe, metrics and fitness survive serialization (MPI path)"
         );
+        RNN_Genome* z = x->copy();
+        check(
+            z->get_best_validation_ls_sharpe() == x->get_best_validation_ls_sharpe(), tag + ": copy() keeps the LS Sharpe"
+        );
+        delete z;
         delete y;
         delete x;
     }
 
-    // older blocks: "EVL1" (no return) and EXAMM-MO's "MOBJ" in front of it
+    // older blocks: "EVL2" (no LS Sharpe), "EVL1" (no return) and EXAMM-MO's "MOBJ" in front of it
     RNN_Genome* x = genome->copy();
     x->set_fitness_metric(EvaluationMetric::MAE);
     char* bytes;
@@ -258,9 +290,33 @@ static void test_genome(WeightRules* weight_rules) {
     x->write_to_array(&bytes, length);
     string s(bytes, length);
     free(bytes);
-    int32_t block = 4 + 4 + 3 + 4 + 4 + 8;  // "EVL2", "mse", checkpoint, fitness, return
+    x->set_validation_scores(0.5, 0.25, 0.125);
+    x->set_validation_ls_sharpe(1.5);
+    x->write_to_array(&bytes, length);
+    s = string(bytes, length);
+    free(bytes);
+    int32_t block = 4 + 4 + 3 + 4 + 4 + 8 + 8;  // "EVL3", "mse", checkpoint, fitness, return, LS Sharpe
     string body = s.substr(0, s.size() - block);
-    string evl1 = s.substr(s.size() - block, block - 8);
+    {
+        RNN_Genome* w3 = new RNN_Genome(&s[0], (int32_t) s.size());
+        check(
+            w3->get_best_validation_ls_sharpe() == 1.5 && w3->get_best_validation_return() == 0.125,
+            "an EVL3 genome loads its return and LS Sharpe"
+        );
+        delete w3;
+        string evl2 = s.substr(s.size() - block, block - 8);
+        int32_t v2 = 0x45564C32;
+        memcpy(&evl2[0], &v2, 4);
+        string old2 = body + evl2;
+        RNN_Genome* w2 = new RNN_Genome(&old2[0], (int32_t) old2.size());
+        check(
+            w2->get_fitness_metric() == EvaluationMetric::MAE && w2->get_best_validation_return() == 0.125
+                && std::isnan(w2->get_best_validation_ls_sharpe()),
+            "an EVL2 genome loads its return and no LS Sharpe"
+        );
+        delete w2;
+    }
+    string evl1 = s.substr(s.size() - block, block - 16);
     int32_t v1 = 0x45564C31;
     memcpy(&evl1[0], &v1, 4);
 
@@ -315,6 +371,7 @@ int main(int argc, char** argv) {
     test_costs();
     test_sign_check();
     test_ties_by_name();
+    test_ls_sharpe();
     test_genome(weight_rules);
 
     delete weight_rules;

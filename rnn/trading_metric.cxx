@@ -1,6 +1,7 @@
 #include "rnn/trading_metric.hxx"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <fstream>
@@ -101,6 +102,59 @@ TradingResult paper_long_short(
     }
     result.total_return = (cash - initial_capital) / initial_capital;
     return result;
+}
+
+double long_short_sharpe(
+    const vector<vector<double> >& raw_forecasts, const vector<vector<double> >& prices, int32_t k,
+    const vector<string>& stock_names, double days_per_year
+) {
+    int32_t n_stocks = (int32_t) raw_forecasts.size();
+    if (n_stocks == 0 || k <= 0 || 2 * k > n_stocks || (int32_t) prices.size() != n_stocks) {
+        return NAN;
+    }
+    int32_t period = (int32_t) raw_forecasts[0].size();
+    for (int32_t i = 0; i < n_stocks; i++) {
+        period = std::min(period, (int32_t) raw_forecasts[i].size());
+        period = std::min(period, (int32_t) prices[i].size() - 1);  // day t needs prices[t + 1]
+    }
+    if (period < 2) {
+        return NAN;
+    }
+    vector<int32_t> by_name(n_stocks);
+    std::iota(by_name.begin(), by_name.end(), 0);
+    if ((int32_t) stock_names.size() == n_stocks) {
+        std::stable_sort(by_name.begin(), by_name.end(), [&](int32_t a, int32_t b) {
+            return stock_names[a] < stock_names[b];
+        });
+    }
+    vector<int32_t> order(n_stocks);
+    vector<double> spreads(period);
+    for (int32_t t = 0; t < period; t++) {
+        order = by_name;
+        std::stable_sort(order.begin(), order.end(), [&](int32_t a, int32_t b) {
+            return raw_forecasts[a][t] < raw_forecasts[b][t];
+        });
+        double top = 0.0, bottom = 0.0;
+        for (int32_t j = 0; j < k; j++) {
+            int32_t hi = order[n_stocks - 1 - j], lo = order[j];
+            top += prices[hi][t + 1] / prices[hi][t] - 1.0;
+            bottom += prices[lo][t + 1] / prices[lo][t] - 1.0;
+        }
+        spreads[t] = (top - bottom) / k;
+    }
+    double mean = 0.0, variance = 0.0;  // two passes, as numpy's mean and std
+    for (double x : spreads) {
+        mean += x;
+    }
+    mean /= period;
+    for (double x : spreads) {
+        variance += (x - mean) * (x - mean);
+    }
+    variance /= period;
+    if (!(variance > 0.0)) {
+        return NAN;
+    }
+    return mean / std::sqrt(variance) * std::sqrt(days_per_year);
 }
 
 // ------------------------------------------------------------------------------------------------ data ----

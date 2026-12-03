@@ -159,6 +159,7 @@ def main():
                         "front_size": len(front),
                         "chosen_as": ", ".join(c for c in CHOICES if picks[c] == gid),
                         "val_mse_examm": g["val_mse"], "val_return_examm_%": g["val_return"] * 100,
+                        "val_ls_sharpe_examm": g.get("val_ls_sharpe", np.nan),   # runs built with the column
                         "val_return_%": total_return(vr), "val_mse": val_mse, "val_rank_ic": val_ic,
                         "total_return_%": total_return(tr), "sharpe": mt["sharpe"], "max_dd_%": mt["max_dd_%"],
                         "test_mse": test_mse, "test_rank_ic": test_ic, "test_ic_pearson": pearson_ic(Pt, y, s, "test"),
