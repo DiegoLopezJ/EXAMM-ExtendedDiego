@@ -11,6 +11,8 @@ string evaluation_metric_name(EvaluationMetric metric) {
             return "mae";
         case EvaluationMetric::RETURN:
             return "return";
+        case EvaluationMetric::LS_SHARPE:
+            return "ls_sharpe";
     }
     return "unknown";
 }
@@ -28,6 +30,10 @@ bool parse_evaluation_metric(const string& name, EvaluationMetric& metric) {
     }
     if (lower == "return") {
         metric = EvaluationMetric::RETURN;
+        return true;
+    }
+    if (lower == "ls_sharpe") {
+        metric = EvaluationMetric::LS_SHARPE;
         return true;
     }
     return false;
@@ -78,5 +84,5 @@ bool is_multi_objective_search() {
 
 bool is_valid_evaluation_metric(int32_t value) {
     return value == (int32_t) EvaluationMetric::MSE || value == (int32_t) EvaluationMetric::MAE
-           || value == (int32_t) EvaluationMetric::RETURN;
+           || value == (int32_t) EvaluationMetric::RETURN || value == (int32_t) EvaluationMetric::LS_SHARPE;
 }

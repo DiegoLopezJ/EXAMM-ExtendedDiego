@@ -31,6 +31,7 @@
 #   sbatch scripts/rnn_examples/evaluate_core7_exact.sh                              (both experiments)
 #   sbatch --export=ALL,ONLY=ret    scripts/rnn_examples/evaluate_core7_exact.sh    (core7-ret only)
 #   sbatch --export=ALL,ONLY=pareto scripts/rnn_examples/evaluate_core7_exact.sh    (Pareto only)
+#   sbatch --export=ALL,ONLY=pareto,PARETO_RUN=core7_examm_ret_pareto_lssharpe scripts/rnn_examples/evaluate_core7_exact.sh
 # Do not change the locale (LC_ALL / LC_COLLATE) for this job: it decides the file order, as in the original runs.
 # On a Mac (no Slurm): EXAMM_DIR=~/EXAMM-Extended REFACTOR_DIR=~/EXAMM-Extended \
 #   EVALUATE=~/EXAMM-refactor/build/rnn_examples/evaluate_rnn SLURM_NTASKS=$(sysctl -n hw.ncpu) \
@@ -45,6 +46,7 @@ YEARS="${YEARS:-2022 2023 2024}"
 SETS="${SETS:-set1 set2 set3 set4}"
 REPEATS="${REPEATS:-15 16 17 18 19 20 21 22 23 24}"
 ONLY="${ONLY:-all}"
+PARETO_RUN="${PARETO_RUN:-core7_examm_ret_pareto}"   # e.g. core7_examm_ret_pareto_lssharpe (SECOND=ls_sharpe runs)
 PARALLEL="${SLURM_NTASKS:-8}"
 
 if [ ! -x "$EVALUATE" ]; then
@@ -85,7 +87,7 @@ for F in $YEARS; do
                 fi
             fi
             if [ "$ONLY" != "ret" ]; then
-                run="$REFACTOR/test_output/core7_examm_ret_pareto_$F/$s/$r"
+                run="$REFACTOR/test_output/${PARETO_RUN}_$F/$s/$r"
                 if [ ! -f "$run/pareto_front.csv" ]; then echo "!! Pareto $F $s/$r: no pareto_front.csv" >&2; missing=$((missing + 1))
                 else
                     ids=$( (tail -n +2 "$run/pareto_front.csv" | cut -d, -f1; final_best "$run") | sort -un)

@@ -54,7 +54,9 @@ def load():
 
 def per_cell(both):
     t = both.pivot_table(index=["test_year", "panel"], columns="experiment", values="total_return_%", aggfunc="mean")
-    order = [BASELINE] + [f"Pareto search: {c}" for c in CHOICES]
+    choices = sorted({c for c in both["experiment"] if c != BASELINE},
+                     key=lambda c: (not c.endswith("Pareto choice"), "highest" in c, c))
+    order = [BASELINE] + choices
     t = t[[c for c in order if c in t.columns]]
     t["Pareto choice - core7-ret"] = t["Pareto search: Pareto choice"] - t[BASELINE]
     return t.reset_index()

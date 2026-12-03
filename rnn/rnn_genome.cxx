@@ -1066,6 +1066,8 @@ double RNN_Genome::get_fitness() const {
         case EvaluationMetric::RETURN:
             // higher return is better, EXAMM ranks lower fitness as better; unset (-EXAMM_MAX_DOUBLE) -> the worst
             return -best_validation_return;
+        case EvaluationMetric::LS_SHARPE:
+            return get_objective_value(EvaluationMetric::LS_SHARPE);
         case EvaluationMetric::MSE:
         default:
             return best_validation_mse;
@@ -1167,6 +1169,9 @@ double RNN_Genome::get_objective_value(EvaluationMetric metric) const {
             return best_validation_mae;
         case EvaluationMetric::RETURN:
             return -best_validation_return;  // unset (-EXAMM_MAX_DOUBLE) -> EXAMM_MAX_DOUBLE, the worst
+        case EvaluationMetric::LS_SHARPE:
+            // higher is better; unset or undefined (NaN) -> EXAMM_MAX_DOUBLE, the worst
+            return std::isfinite(best_validation_ls_sharpe) ? -best_validation_ls_sharpe : EXAMM_MAX_DOUBLE;
         case EvaluationMetric::MSE:
         default:
             return best_validation_mse;

@@ -16,12 +16,15 @@ using std::vector;
  *   MSE, MAE : validation error, lower is better
  *   RETURN   : validation net return of the paper's long-short rule with costs (trading_metric.hxx), higher is
  *              better; as fitness it is negated (EXAMM ranks lower fitness as better). Needs --trading_file.
+ *   LS_SHARPE: validation daily long-short Sharpe (top k minus bottom k every day, no costs, no sign check;
+ *              trading_metric.hxx long_short_sharpe), higher is better, negated as fitness / objective; undefined
+ *              (NaN) counts as the worst. Needs --trading_file. Fitness or objective only, not a checkpoint metric.
  */
-enum class EvaluationMetric : int32_t { MSE = 0, MAE = 1, RETURN = 2 };
+enum class EvaluationMetric : int32_t { MSE = 0, MAE = 1, RETURN = 2, LS_SHARPE = 3 };
 
 string evaluation_metric_name(EvaluationMetric metric);
 
-// "mse", "mae" or "return" (case-insensitive); returns false and leaves metric unchanged for anything else.
+// "mse", "mae", "return" or "ls_sharpe" (case-insensitive); returns false and leaves metric unchanged for anything else.
 bool parse_evaluation_metric(const string& name, EvaluationMetric& metric);
 
 // true for a value that is a valid EvaluationMetric (used when reading serialized genomes).

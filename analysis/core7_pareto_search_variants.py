@@ -30,19 +30,20 @@ RESULTS = Path(__file__).resolve().parent / "results"
 RUN = sys.argv[sys.argv.index("--run") + 1] if "--run" in sys.argv[:-1] else "core7_examm_ret_pareto"
 OUT = RUN.replace("core7_examm_ret_pareto", "core7_pareto_search")
 CAP = float(sys.argv[sys.argv.index("--cap") + 1]) if "--cap" in sys.argv[:-1] else 0.05
+OBJ2 = "val_return_examm_%"
 TEST = ["total_return_%", "sharpe", "max_dd_%", "test_rank_ic", "test_ic_pearson", "test_mse"]
 
 
 def frontier(c):
     """Candidates no other candidate beats on both lower validation MSE and higher validation return."""
-    m, r = c["val_mse_examm"].to_numpy(), c["val_return_examm_%"].to_numpy()
+    m, r = c["val_mse_examm"].to_numpy(), c[OBJ2].to_numpy()
     keep = [not np.any((m <= m[i]) & (r >= r[i]) & ((m < m[i]) | (r > r[i]))) for i in range(len(c))]
     return c[keep]
 
 
 def rank_sum_pick(c, pool):
     """The lowest rank sum in c, ranks taken over pool (ties -> lower validation MSE). Returns one row of c."""
-    score = (pool["val_mse_examm"].rank(method="min") + pool["val_return_examm_%"].rank(method="min", ascending=False))
+    score = (pool["val_mse_examm"].rank(method="min") + pool[OBJ2].rank(method="min", ascending=False))
     own = c.assign(score=score.loc[c.index])
     tied = own[own["score"] == own["score"].min()]
     return tied.loc[tied["val_mse_examm"].idxmin()]
@@ -54,6 +55,9 @@ def main():
         sys.exit(f"missing {path} -- run: python3 core7_pareto_search_results.py")
     G = pd.read_csv(path)
     G["chosen_as"] = G["chosen_as"].fillna("")
+    global OBJ2   # the run's second objective (LS Sharpe runs: val_objective2_examm), else the return
+    OBJ2 = "val_objective2_examm" if "val_objective2_examm" in G and G["val_objective2_examm"].notna().any() \
+        else "val_return_examm_%"
     rows = []
 
     def add(variant, y, s, panel, picked, n_candidates):

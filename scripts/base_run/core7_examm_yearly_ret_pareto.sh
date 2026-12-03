@@ -26,8 +26,10 @@
 #   EXAMM-refactor/test_output/core7_examm_ret_pareto_<YEAR>/<set>/<repeat>/        (CHECKPOINT=mse, the default)
 #   EXAMM-refactor/test_output/core7_examm_ret_pareto_ckret_<YEAR>/<set>/<repeat>/  (CHECKPOINT=return)
 #   sbatch --array=1-4 --export=ALL,YEAR=2022 scripts/base_run/core7_examm_yearly_ret_pareto.sh
-# A new search next to the finished one (own folders, e.g. to get val_ls_sharpe in pareto_front.csv):
-#   sbatch --array=1-4 --export=ALL,YEAR=2022,RUN_TAG=lssharpe scripts/base_run/core7_examm_yearly_ret_pareto.sh
+# A repeat of the search next to the finished one (own folders):
+#   sbatch --array=1-4 --export=ALL,YEAR=2022,RUN_TAG=v2 scripts/base_run/core7_examm_yearly_ret_pareto.sh
+# MSE and the daily long-short Sharpe as the objectives (core7_examm_ret_pareto_lssharpe_<YEAR>):
+#   sbatch --array=1-4 --export=ALL,YEAR=2022,SECOND=ls_sharpe scripts/base_run/core7_examm_yearly_ret_pareto.sh
 # Small test first (one set, one repeat, 500 genomes; output ..._test_<YEAR>):
 #   sbatch --array=1 --ntasks=16 -t 0:45:00 --export=ALL,YEAR=2022,PARETO_TEST=1 scripts/base_run/core7_examm_yearly_ret_pareto.sh
 # A folder whose run already finished is skipped, so resubmitting only redoes missing or incomplete repeats.
@@ -46,8 +48,17 @@ case "$CHECKPOINT" in
   return) RUN_NAME="core7_examm_ret_pareto_ckret" ;;
   *)      echo "CHECKPOINT must be mse or return, not '$CHECKPOINT'" >&2; exit 1 ;;
 esac
+# SECOND: the second objective next to validation MSE -- return (the default: the paper's rule, costs on) or
+#   ls_sharpe (the daily long-short Sharpe: top 10 minus bottom 10 every day, no costs, no sign check);
+#   SECOND=ls_sharpe writes to core7_examm_ret_pareto_lssharpe_<YEAR> (+ _ckret / RUN_TAG as usual)
+SECOND="${SECOND:-return}"
+case "$SECOND" in
+  return)    ;;
+  ls_sharpe) RUN_NAME="${RUN_NAME}_lssharpe" ;;
+  *)         echo "SECOND must be return or ls_sharpe, not '$SECOND'" >&2; exit 1 ;;
+esac
 # RUN_TAG: a separate output folder for a new search, so finished runs are never skipped or overwritten
-#   RUN_TAG=lssharpe -> core7_examm_ret_pareto_lssharpe_<YEAR> (letters, digits, - and _ only)
+#   RUN_TAG=v2 -> core7_examm_ret_pareto_v2_<YEAR> (letters, digits, - and _ only)
 if [ -n "$RUN_TAG" ]; then
     case "$RUN_TAG" in
       *[!A-Za-z0-9_-]*) echo "RUN_TAG may contain only letters, digits, - and _, not '$RUN_TAG'" >&2; exit 1 ;;
@@ -94,7 +105,7 @@ for FOLDER in $FOLDERS; do
     for attempt in 1 2 3; do
         rm -rf "$exp_name"
         mkdir -p "$exp_name"
-        echo "Running EXAMM (Pareto on validation MSE and return, checkpoint: $CHECKPOINT) on $SET (folder $FOLDER, attempt $attempt), results: $exp_name"
+        echo "Running EXAMM (Pareto on validation MSE and $SECOND, checkpoint: $CHECKPOINT) on $SET (folder $FOLDER, attempt $attempt), results: $exp_name"
         echo "###-------------------###"
 
         # timeout: safety net in case a crashed run hangs; the return is one extra validation pass per genome
@@ -104,7 +115,7 @@ for FOLDER in $FOLDERS; do
         --validation_filenames $DATAPATH/*_val.csv \
         --trading_file $TRADING_FILE \
         --trading_k 10 \
-        --objectives mse,return \
+        --objectives mse,$SECOND \
         --pareto_archive_size 50 \
         --checkpoint_metric $CHECKPOINT \
         --time_offset 1 \

@@ -45,7 +45,10 @@ if "--run" in sys.argv[:-1]:
 OUT = RUN.replace("core7_examm_ret_pareto", "core7_pareto_search")
 RUN_TAG = "" if RUN == "core7_examm_ret_pareto" else RUN.replace("core7_examm_ret_pareto", "")
 CHECK_TOLERANCE = 1e-4        # validation return, as a fraction (0.01 percentage points)
-CHOICES = ["Pareto choice", "lowest val MSE end", "highest val return end"]
+# the run's second objective (next to validation MSE): its pareto_front.csv column and its name in the choice labels
+SECOND, SECOND_NAME = ("val_ls_sharpe", "LS Sharpe") if "lssharpe" in RUN else ("val_return", "return")
+HIGH = f"highest val {SECOND_NAME} end"
+CHOICES = ["Pareto choice", "lowest val MSE end", HIGH]
 
 
 def paper_returns(pred_d, price_d):
@@ -97,7 +100,7 @@ def choose(front, pooled):
     The ranks are taken over the pooled fronts: within ONE front, the genomes ordered by MSE are ordered by return in
     reverse, so the rank sum is the same for all of them and the choice would always be the lowest-MSE end."""
     rank_mse = pooled["val_mse"].rank(method="min")
-    rank_ret = pooled["val_return"].rank(method="min", ascending=False)
+    rank_ret = pooled[SECOND].rank(method="min", ascending=False)
     score = (rank_mse + rank_ret).to_numpy()
     own = front.copy()
     own["score"] = [score[(pooled["run"] == r).to_numpy() & (pooled["genome_id"] == g).to_numpy()][0]
@@ -105,8 +108,8 @@ def choose(front, pooled):
     tied = own[own["score"] == own["score"].min()]
     pick = tied.loc[tied["val_mse"].idxmin(), "genome_id"]
     low_mse = front.loc[front["val_mse"].idxmin(), "genome_id"]
-    high_ret = front.loc[front["val_return"].idxmax(), "genome_id"]
-    return {"Pareto choice": int(pick), "lowest val MSE end": int(low_mse), "highest val return end": int(high_ret)}
+    high_ret = front.loc[front[SECOND].idxmax(), "genome_id"]
+    return {"Pareto choice": int(pick), "lowest val MSE end": int(low_mse), HIGH: int(high_ret)}
 
 
 def main():
@@ -159,6 +162,7 @@ def main():
                         "front_size": len(front),
                         "chosen_as": ", ".join(c for c in CHOICES if picks[c] == gid),
                         "val_mse_examm": g["val_mse"], "val_return_examm_%": g["val_return"] * 100,
+                        "val_objective2_examm": g[SECOND] * (100 if SECOND == "val_return" else 1),
                         "val_ls_sharpe_examm": g.get("val_ls_sharpe", np.nan),   # runs built with the column
                         "val_return_%": total_return(vr), "val_mse": val_mse, "val_rank_ic": val_ic,
                         "total_return_%": total_return(tr), "sharpe": mt["sharpe"], "max_dd_%": mt["max_dd_%"],

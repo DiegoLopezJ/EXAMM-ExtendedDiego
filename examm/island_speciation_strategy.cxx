@@ -677,17 +677,20 @@ void IslandSpeciationStrategy::save_pareto_archive(string output_path) {
     sort(pareto_archive.begin(), pareto_archive.end(), [](RNN_Genome* a, RNN_Genome* b) {
         return a->get_fitness() < b->get_fitness();
     });
-    // one column per search objective, in natural units: val_mse, val_mae, val_return (the net return, higher is
-    // better)
     ofstream front(output_path + "/pareto_front.csv");
-    front << "genome_id";
-    for (EvaluationMetric metric : get_search_objectives()) {
-        front << ",val_" << evaluation_metric_name(metric);
+    // the objectives in their own units (return and LS Sharpe: higher is better), then, with trading data, the
+    // trading scores that are NOT objectives (reported only): val_return, val_ls_sharpe
+    vector<EvaluationMetric> columns = get_search_objectives();
+    if (get_validation_trading_data() != nullptr) {
+        for (EvaluationMetric reported : {EvaluationMetric::RETURN, EvaluationMetric::LS_SHARPE}) {
+            if (std::find(columns.begin(), columns.end(), reported) == columns.end()) {
+                columns.push_back(reported);
+            }
+        }
     }
-    // reported, not a search objective: the daily long-short Sharpe of the same kept weights (trading_metric.hxx)
-    bool with_ls_sharpe = get_validation_trading_data() != nullptr;
-    if (with_ls_sharpe) {
-        front << ",val_ls_sharpe";
+    front << "genome_id";
+    for (EvaluationMetric metric : columns) {
+        front << ",val_" << evaluation_metric_name(metric);
     }
     front << ",enabled_nodes,enabled_edges,enabled_recurrent_edges" << endl;
     for (RNN_Genome* g : pareto_archive) {
@@ -697,12 +700,17 @@ void IslandSpeciationStrategy::save_pareto_archive(string output_path) {
         ofstream equations(name + ".txt");
         g->write_equations(equations);
         front << g->get_generation_id() << std::setprecision(10);
-        for (EvaluationMetric metric : get_search_objectives()) {
-            double value = g->get_objective_value(metric);
-            front << "," << (metric == EvaluationMetric::RETURN ? -value : value);
-        }
-        if (with_ls_sharpe) {
-            front << "," << g->get_best_validation_ls_sharpe();
+        for (EvaluationMetric metric : columns) {
+            switch (metric) {
+                case EvaluationMetric::RETURN:
+                    front << "," << g->get_best_validation_return();
+                    break;
+                case EvaluationMetric::LS_SHARPE:
+                    front << "," << g->get_best_validation_ls_sharpe();
+                    break;
+                default:
+                    front << "," << g->get_objective_value(metric);
+            }
         }
         front << "," << g->get_enabled_node_count() << "," << g->get_enabled_edge_count() << ","
               << g->get_enabled_recurrent_edge_count() << endl;

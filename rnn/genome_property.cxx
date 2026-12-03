@@ -21,7 +21,7 @@ static EvaluationMetric evaluation_metric_argument(const vector<string>& argumen
     EvaluationMetric metric = EvaluationMetric::MSE;
     string value;
     if (get_argument(arguments, flag, false, value) && !parse_evaluation_metric(value, metric)) {
-        Log::fatal("ERROR: unknown %s '%s', options are: mse, mae, return\n", flag.c_str(), value.c_str());
+        Log::fatal("ERROR: unknown %s '%s', options are: mse, mae, return, ls_sharpe\n", flag.c_str(), value.c_str());
         exit(1);
     }
     return metric;
@@ -49,6 +49,10 @@ void GenomeProperty::generate_genome_property_from_arguments(const vector<string
         exit(1);
     }
     checkpoint_metric = evaluation_metric_argument(arguments, "--checkpoint_metric");
+    if (checkpoint_metric == EvaluationMetric::LS_SHARPE) {
+        Log::fatal("ERROR: --checkpoint_metric ls_sharpe is not supported (use mse, mae or return)\n");
+        exit(1);
+    }
     fitness_metric = evaluation_metric_argument(arguments, "--fitness_metric");
 
     // --objectives mse,return: Pareto search on these validation metrics; fitness (global best, extinction
@@ -57,7 +61,7 @@ void GenomeProperty::generate_genome_property_from_arguments(const vector<string
     if (get_argument_vector(arguments, "--objectives", false, objective_words)) {
         vector<EvaluationMetric> objectives;
         if (!parse_evaluation_metric_list(objective_words, objectives) || objectives.size() < 2) {
-            Log::fatal("ERROR: --objectives needs two or more different metrics from: mse, mae, return\n");
+            Log::fatal("ERROR: --objectives needs two or more different metrics from: mse, mae, return, ls_sharpe\n");
             exit(1);
         }
         if (argument_exists(arguments, "--fitness_metric") && fitness_metric != objectives[0]) {

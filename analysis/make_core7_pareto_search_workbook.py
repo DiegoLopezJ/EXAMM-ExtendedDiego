@@ -52,9 +52,10 @@ PAPER_T5 = {("V1", 2022): (-7.16, -14.26, -4.63), ("V1", 2023): (5.18, -1.67, 21
             ("V4", 2022): (-10.25, -17.33, -5.43), ("V4", 2023): (9.41, 3.16, 1.84), ("V4", 2024): (6.69, -1.14, 5.96)}
 
 BASE = "core7-ret: MSE search, MEAN OF 10 SEEDS"
+HIGH = f"highest val {'LS Sharpe' if 'lssharpe' in RUN else 'return'} end"   # the front's other end
 CHOICE_LABEL = {"Pareto choice": "Pareto search: Pareto choice, MEAN OF 10 RUNS",
                 "lowest val MSE end": "Pareto search: lowest val MSE end, mean of 10 runs",
-                "highest val return end": "Pareto search: highest val return end, mean of 10 runs"}
+                HIGH: f"Pareto search: {HIGH}, mean of 10 runs"}
 DESIGNS = [BASE] + list(CHOICE_LABEL.values())
 
 F = "Arial"
@@ -180,7 +181,7 @@ def own_bench(panel, year, col):
 
 T5_COLS = {BASE: "core7-ret (mean of 10 seeds)", CHOICE_LABEL["Pareto choice"]: "Pareto choice (mean of 10 runs)",
            CHOICE_LABEL["lowest val MSE end"]: "Lowest val MSE end (mean of 10 runs)",
-           CHOICE_LABEL["highest val return end"]: "Highest val return end (mean of 10 runs)"}
+           CHOICE_LABEL[HIGH]: HIGH[0].upper() + HIGH[1:] + " (mean of 10 runs)"}
 t5 = []
 for v in PANELS:
     for y in YEARS:

@@ -297,11 +297,11 @@ void configure_trading_from_arguments(const vector<string>& arguments) {
     string checkpoint, fitness;
     get_argument(arguments, "--checkpoint_metric", false, checkpoint);
     get_argument(arguments, "--fitness_metric", false, fitness);
-    bool needed = checkpoint == "return" || fitness == "return";
+    bool needed = checkpoint == "return" || fitness == "return" || fitness == "ls_sharpe";
     vector<string> objective_words;
     if (get_argument_vector(arguments, "--objectives", false, objective_words)) {
         for (const string& word : objective_words) {
-            needed = needed || word.find("return") != string::npos;
+            needed = needed || word.find("return") != string::npos || word.find("ls_sharpe") != string::npos;
         }
     }
 
@@ -309,7 +309,7 @@ void configure_trading_from_arguments(const vector<string>& arguments) {
     if (!get_argument(arguments, "--trading_file", false, trading_file)) {
         if (needed) {
             trading_configuration_error(
-                "ERROR: --checkpoint_metric / --fitness_metric / --objectives return need --trading_file\n"
+                "ERROR: --checkpoint_metric / --fitness_metric / --objectives return or ls_sharpe need --trading_file\n"
             );
         }
         return;

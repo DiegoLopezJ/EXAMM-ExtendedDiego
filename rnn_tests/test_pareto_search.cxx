@@ -264,6 +264,78 @@ static void test_archive(const string& directory) {
     delete seed;
 }
 
+// --objectives mse,ls_sharpe: the second objective is the validation daily long-short Sharpe (higher is better)
+static void test_ls_sharpe_objective(const string& directory) {
+    vector<EvaluationMetric> objectives;
+    check(
+        parse_evaluation_metric_list({"mse,ls_sharpe"}, objectives) && objectives.size() == 2
+            && objectives[1] == EvaluationMetric::LS_SHARPE,
+        "--objectives mse,ls_sharpe parses"
+    );
+    EvaluationMetric m;
+    check(
+        parse_evaluation_metric("LS_SHARPE", m) && m == EvaluationMetric::LS_SHARPE
+            && evaluation_metric_name(m) == "ls_sharpe" && is_valid_evaluation_metric(3),
+        "ls_sharpe: name, parsing and serialized value"
+    );
+    set_search_objectives(objectives);
+
+    RNN_Genome* a = make_genome(0, 0.8, 0.30);
+    RNN_Genome* b = make_genome(1, 0.9, 0.90);
+    RNN_Genome* c = make_genome(2, 0.7, 0.00);
+    RNN_Genome* nan_g = make_genome(3, 0.6, 0.50);
+    a->set_validation_ls_sharpe(1.5);
+    b->set_validation_ls_sharpe(1.0);   // worse MSE and worse Sharpe than a, though a higher return
+    c->set_validation_ls_sharpe(2.0);   // better on both
+    nan_g->set_validation_ls_sharpe(NAN);
+    check(a->dominates(b) && !b->dominates(a), "ls_sharpe objective: dominance uses the Sharpe, not the return");
+    check(c->dominates(a), "ls_sharpe objective: lower MSE and higher Sharpe dominates");
+    vector<double> v = a->get_objective_values();
+    check(v.size() == 2 && v[0] == 0.8 && v[1] == -1.5, "objective values: MSE, -LS Sharpe (both lower is better)");
+    check(
+        nan_g->get_objective_value(EvaluationMetric::LS_SHARPE) == EXAMM_MAX_DOUBLE && !nan_g->dominates(c),
+        "an undefined (NaN) LS Sharpe counts as the worst"
+    );
+    a->set_fitness_metric(EvaluationMetric::LS_SHARPE);
+    check(a->get_fitness() == -1.5, "ls_sharpe fitness = -LS Sharpe");
+    a->set_fitness_metric(EvaluationMetric::MSE);
+
+    // pareto_front.csv: the objectives first (Sharpe in its own units), then the return as a reported column
+    RNN_Genome* seed = make_genome(999, EXAMM_MAX_DOUBLE, -EXAMM_MAX_DOUBLE);
+    IslandSpeciationStrategy* strategy = make_strategy(seed);
+    for (RNN_Genome* g : {a, b, c}) {
+        strategy->insert_genome(g);
+    }
+    std::set<int32_t> archived;
+    for (RNN_Genome* g : strategy->get_pareto_archive()) {
+        archived.insert(g->get_generation_id());
+    }
+    check(archived == std::set<int32_t>{2}, "ls_sharpe objective: the archive keeps the genome best on MSE and Sharpe");
+    string out = directory + "/ls_sharpe_objective";
+    mkdir(out.c_str(), 0755);
+    strategy->save_pareto_archive(out);
+    std::ifstream in(out + "/pareto_front.csv");
+    string header, row;
+    std::getline(in, header);
+    std::getline(in, row);
+    check(
+        header == "genome_id,val_mse,val_ls_sharpe,val_return,enabled_nodes,enabled_edges,enabled_recurrent_edges",
+        "pareto_front.csv with mse,ls_sharpe: objectives first, then the reported return"
+    );
+    int32_t id;
+    double mse, ls, ret;
+    check(
+        sscanf(row.c_str(), "%d,%lf,%lf,%lf", &id, &mse, &ls, &ret) == 4 && id == 2 && mse == 0.7 && ls == 2.0
+            && ret == 0.0,
+        "pareto_front.csv row: MSE, LS Sharpe, return in their own units"
+    );
+    delete strategy;
+    delete seed;
+    for (RNN_Genome* g : {a, b, c, nan_g}) {
+        delete g;
+    }
+}
+
 static void test_single_objective_unchanged() {
     set_search_objectives({});
     check(!is_multi_objective_search(), "no --objectives: single-objective search");
@@ -329,6 +401,7 @@ int main(int argc, char** argv) {
     test_island_keeps_front();
     test_placeholders();
     test_archive(directory);
+    test_ls_sharpe_objective(directory);  // (trading data configured by test_archive)
     test_single_objective_unchanged();
 
     delete weight_rules;
