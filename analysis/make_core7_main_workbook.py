@@ -38,6 +38,7 @@ OUT = RESULTS / f"core7_main{TAG}.xlsx"
 YEARS = [2022, 2023, 2024]
 # the paper's EXAMM column (Table 7: average net return across V1-V4; Table 8: model summary)
 PAPER = {"2022": 15.46, "2023": 9.07, "2024": 8.52, "mean": 11.02, "ic": 0.0106, "sharpe": 0.74, "mdd": -10.76}
+PAPER_EW = {"2022": -17.39, "2023": 3.99, "2024": -0.93, "mean": -4.78}
 # the paper's Table 5 (net return % per panel and test year): B&H, EW, EXAMM
 PAPER_T5 = {("V1", 2022): (-7.16, -14.26, -4.63), ("V1", 2023): (5.18, -1.67, 21.34), ("V1", 2024): (-4.73, -9.92, 17.19),
             ("V2", 2022): (-11.42, -18.91, 35.22), ("V2", 2023): (15.37, 7.40, 16.92), ("V2", 2024): (12.13, 3.46, 13.80),
@@ -114,7 +115,9 @@ def rep8(design, col, panel="Average V1-V4"):
 # ---------------------------------------------------------------- Summary ----
 rows = [{"Strategy": "Paper: EXAMM (Tables 7-8)", **{f"{y} return (%)": PAPER[str(y)] for y in YEARS},
          "Mean / joined return (%)": PAPER["mean"], "Sharpe": PAPER["sharpe"], "Max drawdown (%)": PAPER["mdd"],
-         "IC (Pearson)": PAPER["ic"]}]
+         "IC (Pearson)": PAPER["ic"]},
+        {"Strategy": "Paper: equal weight", **{f"{y} return (%)": PAPER_EW[str(y)] for y in YEARS},
+         "Mean / joined return (%)": PAPER_EW["mean"]}]
 for design, label in MEAN_DESIGNS:
     if rep7(design, "Mean") is None:
         continue
