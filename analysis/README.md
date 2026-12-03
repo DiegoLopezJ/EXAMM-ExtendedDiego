@@ -54,6 +54,11 @@ trading code or the forecasts, or the scripts reuse the old trades.
   `core7_repeats.py` — the earlier RET protocol (`RET_protocol.md`), rule comparisons and per-repeat results.
 - `core7_paper_tables.py` — workbook of the selection-year experiment.
 
+- `core7_metric_predictiveness.py` — which VALIDATION metric (MSE, cross-sectional MSE, Rank / Pearson IC, ICIR,
+  worst-quarter IC, sign accuracy, top-K hit rate, daily long-short mean and Sharpe, the paper's return) best predicts
+  TEST return, Sharpe and Rank IC, over the Pareto front genomes and core7-ret's seeds; to choose objectives for a
+  future search.
+
 **Checks**
 - `check_cpp_trading_metric.py` — confirms EXAMM's in-search trading return (C++, `rnn/trading_metric.cxx`) equals
   `paper_long_short.py` on the same forecasts (run from the EXAMM-Extended directory).
