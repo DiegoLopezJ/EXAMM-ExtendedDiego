@@ -42,7 +42,17 @@ class Island {
     int32_t erase_again; /**< a flag to track if this islands has been erased */
     bool erased;         /**< a flag to track if this islands has been erased */
 
+    // multi-objective search (EvaluationPlan::is_multi_objective()): keep genomes by Pareto rank
+    bool multi_objective = false;
+
    public:
+    void set_multi_objective(bool _multi_objective) {
+        multi_objective = _multi_objective;
+    }
+    bool is_multi_objective() const {
+        return multi_objective;
+    }
+
     const static int32_t INITIALIZING = 0; /**< status flag for if the island is initializing. */
     const static int32_t FILLED = 1;       /**< status flag for if the island is filled. */
     const static int32_t REPOPULATING = 2; /**< status flag for if the island is repopulating. */
@@ -161,7 +171,7 @@ class Island {
     int32_t insert_genome(RNN_Genome* genome);
 
     /**
-     * Multi-objective version of insert_genome (used when is_multi_objective_search()): the island keeps the
+     * Multi-objective version of insert_genome (used when is_multi_objective()): the island keeps the
      * genomes that rank best by Pareto front on the search objectives (--objectives, e.g. lower validation MSE
      * and higher validation return), ties within a front broken by crowding distance (NSGA-II).
      * Returns -1 if not inserted, otherwise the genome's position in the island (0 = best).

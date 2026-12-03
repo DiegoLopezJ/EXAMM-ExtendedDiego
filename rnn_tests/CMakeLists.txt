@@ -84,6 +84,11 @@ target_link_libraries(test_multiply_gp_gradients examm_strategy exact_common exa
 
 
 
+add_executable(test_loss_checkpoint_fitness test_loss_checkpoint_fitness.cxx)
+target_link_libraries(test_loss_checkpoint_fitness examm_strategy exact_common exact_time_series exact_weights examm_nn pthread)
+add_test(NAME rnn.loss_checkpoint_fitness COMMAND test_loss_checkpoint_fitness)
+set_tests_properties(rnn.loss_checkpoint_fitness PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
 add_executable(test_evaluation_policies test_evaluation_policies.cxx)
 target_link_libraries(test_evaluation_policies examm_strategy exact_common exact_time_series exact_weights examm_nn   ${MYSQL_LIBRARIES} pthread)
 

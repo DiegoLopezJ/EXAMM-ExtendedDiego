@@ -4,6 +4,9 @@ using std::fixed;
 using std::setprecision;
 using std::setw;
 
+#include <memory>
+using std::shared_ptr;
+
 #include <mutex>
 using std::mutex;
 
@@ -21,6 +24,7 @@ using std::vector;
 #include "examm/examm.hxx"
 #include "mpi.h"
 #include "mpi/pi_sender.hxx"
+#include "rnn/evaluation.hxx"
 #include "rnn/generate_nn.hxx"
 #include "rnn/trading_metric.hxx"
 #include "time_series/time_series.hxx"
@@ -38,6 +42,7 @@ vector<string> arguments;
 
 EXAMM* examm;
 WeightUpdate* weight_update_method;
+shared_ptr<const EvaluationPlan> evaluation_plan;
 // weight_decay is not serialized with genomes; every rank reads it from the
 // command line and re-applies it to each genome it receives.
 double weight_decay = 0.0;
@@ -107,6 +112,11 @@ RNN_Genome* receive_genome_from(int32_t source) {
     Log::trace("genome_str:\n%s\n", genome_str);
 
     RNN_Genome* genome = new RNN_Genome(genome_str, length);
+    if (evaluation_plan != nullptr) {
+        // Policies are intentionally not serialized with genomes.  Every rank
+        // creates the same run-level plan from its command-line arguments.
+        genome->set_evaluation_plan(*evaluation_plan);
+    }
     genome->set_weight_decay(weight_decay);
 
     delete[] genome_str;
@@ -240,7 +250,8 @@ void worker(int32_t rank) {
             string log_id = "genome_" + to_string(genome->get_generation_id()) + "_worker_" + to_string(rank);
             Log::set_id(log_id);
             genome->backpropagate_stochastic(
-                training_inputs, training_outputs, validation_inputs, validation_outputs, weight_update_method
+                training_inputs, training_outputs, validation_inputs, validation_outputs, weight_update_method,
+                *evaluation_plan
             );
             Log::release_id(log_id);
 
@@ -287,6 +298,7 @@ int main(int argc, char** argv) {
     // validation trading return (--trading_file), needed by --checkpoint_metric / --fitness_metric return;
     // every rank loads it, since workers compute it after training
     configure_trading_from_arguments(arguments);
+    evaluation_plan = evaluation_plan_from_arguments(arguments);
 
     weight_update_method = new WeightUpdate();
     weight_update_method->generate_from_arguments(arguments);
@@ -295,6 +307,7 @@ int main(int argc, char** argv) {
     weight_rules->initialize_from_args(arguments);
 
     RNN_Genome* seed_genome = get_seed_genome(arguments, time_series_sets, weight_rules);
+    seed_genome->set_evaluation_plan(*evaluation_plan);
 
     Log::clear_rank_restriction();
 

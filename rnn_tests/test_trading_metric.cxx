@@ -1,10 +1,12 @@
-// Tests for the validation trading-return metric (rnn/trading_metric.hxx) and EvaluationMetric::RETURN:
+// Tests for the validation trading-return metric (rnn/trading_metric.hxx) and the return / LS Sharpe policies
+// (rnn/evaluation.hxx):
 //   1. paper_long_short on a hand-worked case (long the top forecast, short the bottom, costs on both legs)
 //   2. costs: a flat price loses the spread on both sides, longs and shorts alike; costs off -> 0
 //   3. the sign check: no trade when the k-th highest forecast is not > 0 or the k-th lowest not < 0
 //   4. ties are broken by stock name (as the Python backtest's stable sort over sorted names)
-//   5. the genome: checkpoint by return keeps the highest-return weights; fitness = -return; the return survives
-//      serialization; files with the earlier policy block ("EVL1") and EXAMM-MO's "MOBJ" block still load
+//   5. the genome: checkpoint by return keeps the highest-return weights; fitness = -return; the return and LS
+//      Sharpe survive serialization ("VAL1" block); files with the earlier blocks that also stored the policies
+//      ("EVL1"/"EVL2"/"EVL3") and EXAMM-MO's "MOBJ" block still load
 // The exact agreement with the Python backtest on real genomes is checked by analysis/check_cpp_trading_metric.py.
 // Exits with status 1 if any check fails.
 
@@ -13,15 +15,18 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
+using std::make_shared;
+using std::shared_ptr;
 using std::string;
 using std::vector;
 
 #include "common/arguments.hxx"
 #include "common/log.hxx"
-#include "rnn/evaluation_metric.hxx"
+#include "rnn/evaluation.hxx"
 #include "rnn/generate_nn.hxx"
 #include "rnn/rnn_genome.hxx"
 #include "rnn/trading_metric.hxx"
@@ -146,16 +151,28 @@ static void test_ties_by_name() {
 static void test_ls_sharpe() {
     // 2 stocks, k = 1; day 0: A forecast higher (A +10 %, B +5 %: spread +0.05); day 1: B higher (B 0 %, A +10 %:
     // spread -0.10); mean -0.025, population std 0.075 -> Sharpe -sqrt(252) / 3
-    Matrix f = {{0.01, -0.01}, {0.0, 0.01}};
-    Matrix p = {{100, 110, 121}, {100, 105, 105}};
+    Matrix f = {
+        {0.01, -0.01},
+        { 0.0,  0.01}
+    };
+    Matrix p = {
+        {100, 110, 121},
+        {100, 105, 105}
+    };
     vector<string> names = {"A", "B"};
     double s = long_short_sharpe(f, p, 1, names);
     check(close(s, -std::sqrt(252.0) / 3.0, 1e-12), "LS Sharpe: hand-worked case");
     check(close(long_short_sharpe(f, p, 1, names, 1.0), -1.0 / 3.0, 1e-12), "LS Sharpe: days_per_year scaling");
     // scaling all forecasts or shifting them changes nothing (only the order matters, no sign check)
-    Matrix shifted = {{0.51, 0.49}, {0.5, 0.51}};
+    Matrix shifted = {
+        {0.51, 0.49},
+        { 0.5, 0.51}
+    };
     check(long_short_sharpe(shifted, p, 1, names) == s, "LS Sharpe: forecast level does not matter");
-    Matrix flat = {{100, 101, 102.01}, {100, 101, 102.01}};
+    Matrix flat = {
+        {100, 101, 102.01},
+        {100, 101, 102.01}
+    };
     check(std::isnan(long_short_sharpe(f, flat, 1, names)), "LS Sharpe: NaN when the spread never varies");
     check(std::isnan(long_short_sharpe(f, p, 2, names)), "LS Sharpe: NaN when 2k > stocks");
 }
@@ -248,16 +265,34 @@ static void test_genome(WeightRules* weight_rules) {
         return;
     }
 
-    for (EvaluationMetric checkpoint : {EvaluationMetric::MSE, EvaluationMetric::RETURN}) {
-        string tag = "checkpoint " + evaluation_metric_name(checkpoint);
+    for (string checkpoint : {"mse", "return"}) {
+        string tag = "checkpoint " + checkpoint;
+        shared_ptr<const CheckpointPolicy> policy;
+        if (checkpoint == "return") {
+            policy = make_shared<MaximumValidationReturnCheckpointPolicy>();
+        } else {
+            policy = make_shared<MinimumValidationMSECheckpointPolicy>();
+        }
+        EvaluationPlan plan(make_shared<MSELoss>(), policy, fitness_policy_from_name("return"));
+        // the validation metrics backpropagate_stochastic measures at an epoch
+        auto at = [&](int32_t i) {
+            ValidationMetrics m = {mse[i], genome->get_mae(cand[i], vin, vout)};
+            if (policy->needs_trading_return()) {
+                m.trading_return = ret[i];
+            }
+            return m;
+        };
         RNN_Genome* x = genome->copy();
-        x->set_checkpoint_metric(checkpoint);
-        x->set_fitness_metric(EvaluationMetric::RETURN);
-        x->update_checkpoint(cand[a], mse[a], vin, vout);
-        x->update_checkpoint(cand[b], mse[b], vin, vout);
-        int32_t kept = checkpoint == EvaluationMetric::RETURN ? b : a;
+        x->set_evaluation_plan(plan);
+        x->set_validation_metrics(at(a));  // epoch 1 sees A, epoch 2 sees B
+        x->set_best_parameters(cand[a]);
+        if (policy->should_replace(at(b), x->get_validation_metrics())) {
+            x->set_validation_metrics(at(b));
+            x->set_best_parameters(cand[b]);
+        }
+        int32_t kept = checkpoint == "return" ? b : a;
         check(x->get_best_parameters() == cand[kept], tag + ": kept weights follow the checkpoint metric");
-        x->finish_validation_return(vin, vout);
+        x->finish_validation_return(vin, vout, *policy);
         check(x->get_best_validation_return() == ret[kept], tag + ": recorded return is that of the kept weights");
         check(x->get_best_validation_mse() == mse[kept], tag + ": recorded MSE is that of the kept weights");
         check(x->get_fitness() == -ret[kept], tag + ": return fitness = -validation return (lower is better)");
@@ -268,79 +303,78 @@ static void test_genome(WeightRules* weight_rules) {
 
         RNN_Genome* y = round_trip(x);
         check(
-            y->get_best_validation_return() == x->get_best_validation_return() && y->get_fitness() == x->get_fitness()
+            y->get_best_validation_return() == x->get_best_validation_return()
                 && y->get_best_validation_ls_sharpe() == x->get_best_validation_ls_sharpe()
-                && y->get_checkpoint_metric() == checkpoint && y->get_fitness_metric() == EvaluationMetric::RETURN,
-            tag + ": return, LS Sharpe, metrics and fitness survive serialization (MPI path)"
+                && y->get_fitness() == x->get_best_validation_mse(),
+            tag + ": return and LS Sharpe survive serialization (MPI path); the policies do not"
         );
+        y->set_evaluation_plan(plan);
+        check(y->get_fitness() == x->get_fitness(), tag + ": with the run's plan attached, the same fitness");
         RNN_Genome* z = x->copy();
         check(
-            z->get_best_validation_ls_sharpe() == x->get_best_validation_ls_sharpe(), tag + ": copy() keeps the LS Sharpe"
+            z->get_best_validation_ls_sharpe() == x->get_best_validation_ls_sharpe()
+                && z->get_fitness() == x->get_fitness(),
+            tag + ": copy() keeps the LS Sharpe and the fitness policy"
         );
         delete z;
         delete y;
         delete x;
     }
 
-    // older blocks: "EVL2" (no LS Sharpe), "EVL1" (no return) and EXAMM-MO's "MOBJ" in front of it
+    // the "VAL1" block, the older blocks that also stored the policies ("EVL1"/"EVL2"/"EVL3"), and EXAMM-MO's "MOBJ"
     RNN_Genome* x = genome->copy();
-    x->set_fitness_metric(EvaluationMetric::MAE);
+    ValidationMetrics scores = {0.5, 0.25, 0.125, 1.5};
+    x->set_validation_metrics(scores);
     char* bytes;
     int32_t length;
     x->write_to_array(&bytes, length);
     string s(bytes, length);
     free(bytes);
-    x->set_validation_scores(0.5, 0.25, 0.125);
-    x->set_validation_ls_sharpe(1.5);
-    x->write_to_array(&bytes, length);
-    s = string(bytes, length);
-    free(bytes);
-    int32_t block = 4 + 4 + 3 + 4 + 4 + 8 + 8;  // "EVL3", "mse", checkpoint, fitness, return, LS Sharpe
+    const int32_t block = 4 + 8 + 8;  // "VAL1", return, LS Sharpe
     string body = s.substr(0, s.size() - block);
-    {
-        RNN_Genome* w3 = new RNN_Genome(&s[0], (int32_t) s.size());
-        check(
-            w3->get_best_validation_ls_sharpe() == 1.5 && w3->get_best_validation_return() == 0.125,
-            "an EVL3 genome loads its return and LS Sharpe"
-        );
-        delete w3;
-        string evl2 = s.substr(s.size() - block, block - 8);
-        int32_t v2 = 0x45564C32;
-        memcpy(&evl2[0], &v2, 4);
-        string old2 = body + evl2;
-        RNN_Genome* w2 = new RNN_Genome(&old2[0], (int32_t) old2.size());
-        check(
-            w2->get_fitness_metric() == EvaluationMetric::MAE && w2->get_best_validation_return() == 0.125
-                && std::isnan(w2->get_best_validation_ls_sharpe()),
-            "an EVL2 genome loads its return and no LS Sharpe"
-        );
-        delete w2;
-    }
-    string evl1 = s.substr(s.size() - block, block - 16);
-    int32_t v1 = 0x45564C31;
-    memcpy(&evl1[0], &v1, 4);
-
-    string old1 = body + evl1;
-    RNN_Genome* y = new RNN_Genome(&old1[0], (int32_t) old1.size());
-    check(
-        y->get_fitness_metric() == EvaluationMetric::MAE && y->get_best_validation_return() == -EXAMM_MAX_DOUBLE,
-        "an EVL1 genome loads with its metrics and no return"
-    );
-    delete y;
-
+    string val1 = s.substr(s.size() - block);
+    check(val1.compare(0, 4, "VAL1") == 0, "genomes end with a VAL1 block");
+    auto evl = [](int32_t version, double r, double ls) {
+        string b;
+        int32_t marker = 0x45564C30 + version, name_length = 3, checkpoint_value = 2, fitness_value = 1;
+        b += string((char*) &marker, 4) + string((char*) &name_length, 4) + "mse";
+        b += string((char*) &checkpoint_value, 4) + string((char*) &fitness_value, 4);
+        if (version >= 2) {
+            b += string((char*) &r, 8);
+        }
+        if (version == 3) {
+            b += string((char*) &ls, 8);
+        }
+        return b;
+    };
+    struct Case {
+        string what, bytes;
+        double expected_return, expected_ls;
+    };
     double mo_value = 1.25;
     string mobj = string("MOBJ", 4) + string((char*) &mo_value, 8);
-    string mo = body + mobj;
-    y = new RNN_Genome(&mo[0], (int32_t) mo.size());
-    check(
-        y->get_fitness_metric() == EvaluationMetric::MSE && y->get_best_parameters() == x->get_best_parameters(),
-        "an EXAMM-MO genome (MOBJ block) loads as an ordinary MSE genome"
-    );
-    delete y;
-    string mo_then_policy = body + mobj + s.substr(s.size() - block);
-    y = new RNN_Genome(&mo_then_policy[0], (int32_t) mo_then_policy.size());
-    check(y->get_fitness_metric() == EvaluationMetric::MAE, "an MOBJ block followed by a policy block reads both");
-    delete y;
+    vector<Case> cases = {
+        {"a VAL1 genome", body + val1, 0.125, 1.5},
+        {"an EVL3 genome", body + evl(3, 0.125, 1.5), 0.125, 1.5},
+        {"an EVL2 genome", body + evl(2, 0.125, 0), 0.125, NAN},
+        {"an EVL1 genome", body + evl(1, 0, 0), -EXAMM_MAX_DOUBLE, NAN},
+        {"a genome without a block", body, -EXAMM_MAX_DOUBLE, NAN},
+        {"an EXAMM-MO genome (MOBJ block)", body + mobj, -EXAMM_MAX_DOUBLE, NAN},
+        {"an MOBJ block followed by a VAL1 block", body + mobj + val1, 0.125, 1.5},
+        {"an MOBJ block followed by an EVL3 block", body + mobj + evl(3, 0.125, 1.5), 0.125, 1.5},
+    };
+    for (Case& c : cases) {
+        RNN_Genome* y = new RNN_Genome(&c.bytes[0], (int32_t) c.bytes.size());
+        bool ls_ok = std::isnan(c.expected_ls) ? std::isnan(y->get_best_validation_ls_sharpe())
+                                               : y->get_best_validation_ls_sharpe() == c.expected_ls;
+        check(
+            y->get_best_parameters() == x->get_best_parameters() && y->get_best_validation_mse() == 0.5
+                && y->get_best_validation_mae() == 0.25 && y->get_best_validation_return() == c.expected_return && ls_ok
+                && y->get_fitness() == 0.5,
+            c.what + " loads its weights and scores, ranked by MSE until a plan is attached"
+        );
+        delete y;
+    }
     delete x;
     delete genome;
 }

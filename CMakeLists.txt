@@ -1,6 +1,8 @@
 cmake_minimum_required (VERSION 3.8)
 project (EXACT)
 
+enable_testing()
+
 # The version number.
 set (EXACT_VERSION_MAJOR 0)
 set (EXACT_VERSION_MINOR 33)

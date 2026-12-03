@@ -70,6 +70,8 @@ class IslandSpeciationStrategy : public SpeciationStrategy {
      */
     vector<RNN_Genome*> pareto_archive;
     int32_t pareto_archive_size = 50;
+    // set by enable_multi_objective(); the islands get it when they are created
+    bool multi_objective = false;
     void update_pareto_archive(RNN_Genome* genome);
 
     // Transfer learning class properties:
@@ -245,6 +247,11 @@ class IslandSpeciationStrategy : public SpeciationStrategy {
     void save_entire_population(string output_path);
     void save_pareto_archive(string output_path);
     void set_pareto_archive_size(int32_t size);
+    // multi-objective search (the seed genome's plan has two or more objectives): Pareto islands and archive
+    void enable_multi_objective();
+    bool is_multi_objective() const {
+        return multi_objective;
+    }
     const vector<RNN_Genome*>& get_pareto_archive() const {
         return pareto_archive;
     }

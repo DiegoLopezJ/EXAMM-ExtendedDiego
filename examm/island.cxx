@@ -55,7 +55,7 @@ RNN_Genome* Island::get_worst_genome() {
 }
 
 double Island::get_best_fitness() {
-    if (is_multi_objective_search()) {
+    if (multi_objective) {
         // the island is sorted by Pareto rank; islands are still ranked (extinction events) by their best fitness,
         // the first objective, as in the single-objective search
         double best = EXAMM_MAX_DOUBLE;
@@ -73,7 +73,7 @@ double Island::get_best_fitness() {
 }
 
 double Island::get_worst_fitness() {
-    if (is_multi_objective_search()) {
+    if (multi_objective) {
         if (genomes.empty()) {
             return EXAMM_MAX_DOUBLE;
         }
@@ -157,7 +157,7 @@ void Island::do_population_check(int32_t line, int32_t initial_size) {
 // inserts a copy of the genome, caller of the function will need to delete their
 // pointer
 int32_t Island::insert_genome(RNN_Genome* genome) {
-    if (is_multi_objective_search()) {
+    if (multi_objective) {
         return insert_genome_multi_objective(genome);
     }
     int32_t initial_size = (int32_t) genomes.size();

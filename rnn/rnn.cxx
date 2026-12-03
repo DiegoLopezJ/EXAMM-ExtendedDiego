@@ -35,6 +35,7 @@ using std::vector;
 // #include "enas_dag_node.hxx"
 #include "common/log.hxx"
 #include "mgu_node.hxx"
+#include "evaluation.hxx"
 #include "mse.hxx"
 #include "random_dag_node.hxx"
 #include "time_series/time_series.hxx"
@@ -457,6 +458,33 @@ void RNN::backward_pass(double error, bool using_dropout, bool training, double 
     }
 }
 
+void RNN::backward_pass(
+    const vector<vector<double> >& output_gradients, bool using_dropout, bool training, double dropout_probability
+) {
+    if (output_gradients.size() != output_nodes.size()) {
+        Log::fatal(
+            "ERROR: output gradient count %d does not match output node count %d.\n", output_gradients.size(),
+            output_nodes.size()
+        );
+        exit(1);
+    }
+
+    for (int32_t i = 0; i < (int32_t) output_nodes.size(); i++) {
+        if (output_gradients[i].size() != output_nodes[i]->output_values.size()) {
+            Log::fatal(
+                "ERROR: output gradient length %d does not match output length %d for output %d.\n",
+                output_gradients[i].size(), output_nodes[i]->output_values.size(), i
+            );
+            exit(1);
+        }
+        output_nodes[i]->error_values = output_gradients[i];
+    }
+
+    // Node implementations already multiply error_values by this scalar.
+    // Passing one therefore propagates the explicitly supplied derivatives.
+    backward_pass(1.0, using_dropout, training, dropout_probability);
+}
+
 double RNN::calculate_error_softmax(const vector<vector<double> >& expected_outputs) {
     double cross_entropy_sum = 0.0;
     double error;
@@ -545,18 +573,13 @@ double RNN::calculate_error_mae(const vector<vector<double> >& expected_outputs)
     return mae_sum;
 }
 
-double RNN::calculate_training_loss(const TrainingLoss* loss, const vector<vector<double> >& expected_outputs) {
-    vector<vector<double> > predicted(output_nodes.size());
+vector<vector<double> > RNN::get_output_values() const {
+    vector<vector<double> > values;
+    values.reserve(output_nodes.size());
     for (int32_t i = 0; i < (int32_t) output_nodes.size(); i++) {
-        predicted[i] = output_nodes[i]->output_values;
+        values.push_back(output_nodes[i]->output_values);
     }
-
-    vector<vector<double> > output_errors;
-    double value = loss->compute(predicted, expected_outputs, output_errors);
-    for (int32_t i = 0; i < (int32_t) output_nodes.size(); i++) {
-        output_nodes[i]->error_values = output_errors[i];
-    }
-    return value;
+    return values;
 }
 
 double RNN::prediction_softmax(
@@ -665,21 +688,28 @@ void RNN::write_predictions(
 
 void RNN::get_analytic_gradient(
     const vector<double>& test_parameters, const vector<vector<double> >& inputs,
-    const vector<vector<double> >& outputs, double& loss, vector<double>& analytic_gradient, bool using_dropout,
-    bool training, double dropout_probability, const TrainingLoss* training_loss
+    const vector<vector<double> >& outputs, double& mse, vector<double>& analytic_gradient, bool using_dropout,
+    bool training, double dropout_probability
 ) {
-    if (training_loss == nullptr) {
-        training_loss = default_training_loss();
-    }
+    get_analytic_gradient(
+        test_parameters, inputs, outputs, mse, analytic_gradient, using_dropout, training, dropout_probability,
+        default_evaluation_plan().training_loss()
+    );
+}
+
+void RNN::get_analytic_gradient(
+    const vector<double>& test_parameters, const vector<vector<double> >& inputs,
+    const vector<vector<double> >& outputs, double& mse, vector<double>& analytic_gradient, bool using_dropout,
+    bool training, double dropout_probability, const TrainingLoss& loss
+) {
     analytic_gradient.assign(test_parameters.size(), 0.0);
 
     set_weights(test_parameters);
     forward_pass(inputs, using_dropout, training, dropout_probability);
 
-    loss = calculate_training_loss(training_loss, outputs);
-    backward_pass(
-        training_loss->backward_scale(loss, (int32_t) outputs[0].size()), using_dropout, training, dropout_probability
-    );
+    LossEvaluation evaluation = loss.evaluate(*this, outputs);
+    mse = evaluation.reported_value;
+    loss.backward(*this, outputs, evaluation, using_dropout, training, dropout_probability);
 
     vector<double> current_gradients;
 
@@ -712,22 +742,30 @@ void RNN::get_analytic_gradient(
 
 void RNN::get_empirical_gradient(
     const vector<double>& test_parameters, const vector<vector<double> >& inputs,
-    const vector<vector<double> >& outputs, double& loss, vector<double>& empirical_gradient, bool using_dropout,
-    bool training, double dropout_probability, const TrainingLoss* training_loss
+    const vector<vector<double> >& outputs, double& mse, vector<double>& empirical_gradient, bool using_dropout,
+    bool training, double dropout_probability
 ) {
-    if (training_loss == nullptr) {
-        training_loss = default_training_loss();
-    }
+    get_empirical_gradient(
+        test_parameters, inputs, outputs, mse, empirical_gradient, using_dropout, training, dropout_probability,
+        default_evaluation_plan().training_loss()
+    );
+}
+
+void RNN::get_empirical_gradient(
+    const vector<double>& test_parameters, const vector<vector<double> >& inputs,
+    const vector<vector<double> >& outputs, double& mse, vector<double>& empirical_gradient, bool using_dropout,
+    bool training, double dropout_probability, const TrainingLoss& loss
+) {
     empirical_gradient.assign(test_parameters.size(), 0.0);
 
     set_weights(test_parameters);
     forward_pass(inputs, using_dropout, training, dropout_probability);
-    double original_loss = calculate_training_loss(training_loss, outputs);
-    double scale = training_loss->gradient_check_scale(original_loss);
+    LossEvaluation original_evaluation = loss.evaluate(*this, outputs);
+    double original_mse = original_evaluation.reported_value;
 
     double save;
     double diff = 0.00001;
-    double loss1, loss2;
+    double objective1, objective2;
 
     vector<double> parameters = test_parameters;
     for (int32_t i = 0; i < (int32_t) parameters.size(); i++) {
@@ -736,20 +774,19 @@ void RNN::get_empirical_gradient(
         parameters[i] = save - diff;
         set_weights(parameters);
         forward_pass(inputs, using_dropout, training, dropout_probability);
-        loss1 = calculate_training_loss(training_loss, outputs);
+        objective1 = loss.optimization_objective(loss.evaluate(*this, outputs).reported_value);
 
         parameters[i] = save + diff;
         set_weights(parameters);
         forward_pass(inputs, using_dropout, training, dropout_probability);
-        loss2 = calculate_training_loss(training_loss, outputs);
+        objective2 = loss.optimization_objective(loss.evaluate(*this, outputs).reported_value);
 
-        empirical_gradient[i] = (loss2 - loss1) / (2.0 * diff);
-        empirical_gradient[i] *= scale;
+        empirical_gradient[i] = (objective2 - objective1) / (2.0 * diff);
 
         parameters[i] = save;
     }
 
-    loss = original_loss;
+    mse = original_mse;
 }
 
 void RNN::initialize_randomly() {

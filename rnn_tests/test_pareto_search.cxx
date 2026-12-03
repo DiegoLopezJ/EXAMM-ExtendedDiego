@@ -25,7 +25,8 @@ using std::vector;
 #include "common/log.hxx"
 #include "examm/island.hxx"
 #include "examm/island_speciation_strategy.hxx"
-#include "rnn/evaluation_metric.hxx"
+#include "rnn/evaluation.hxx"
+using std::shared_ptr;
 #include "rnn/generate_nn.hxx"
 #include "rnn/rnn_genome.hxx"
 #include "rnn/trading_metric.hxx"
@@ -42,6 +43,12 @@ static void check(bool condition, const string& what) {
 }
 
 static WeightRules* weight_rules;
+// the run's evaluation plan, as examm_mpi builds it from the command line and attaches to every genome
+static shared_ptr<const EvaluationPlan> run_plan;
+
+static shared_ptr<const EvaluationPlan> plan_for(const string& objectives) {
+    return evaluation_plan_from_arguments({"test", "--objectives", objectives});
+}
 static std::mt19937 generator(11);
 
 // structurally different genomes (an island keeps only one of identical structures), with set validation results
@@ -55,9 +62,17 @@ static RNN_Genome* make_genome(int32_t index, double mse, double validation_retu
     g->set_best_parameters(w);
     g->set_generation_id(index);
     g->set_group_id(0);
-    g->set_fitness_metric(EvaluationMetric::MSE);
-    g->set_validation_scores(mse, 2 * mse, validation_return);
+    g->set_evaluation_plan(*run_plan);
+    ValidationMetrics metrics = {mse, 2 * mse};
+    metrics.trading_return = validation_return;
+    g->set_validation_metrics(metrics);
     return g;
+}
+
+static void set_ls_sharpe(RNN_Genome* g, double ls_sharpe) {
+    ValidationMetrics metrics = g->get_validation_metrics();
+    metrics.ls_sharpe = ls_sharpe;
+    g->set_validation_metrics(metrics);
 }
 
 static bool contains(Island& island, int32_t generation_id) {
@@ -120,6 +135,7 @@ static void test_island_keeps_front() {
             continue;  // the island cannot hold the whole front; not what this test is about
         }
         Island island(0, 10);
+        island.set_multi_objective(true);
         for (int32_t i = 0; i < 40; i++) {
             RNN_Genome* g = make_genome(i, p[i].first, p[i].second);
             island.insert_genome(g);
@@ -143,6 +159,7 @@ static void test_island_keeps_front() {
 
 static void test_placeholders() {
     Island island(0, 3);
+    island.set_multi_objective(true);
     for (int32_t i = 0; i < 3; i++) {
         RNN_Genome* g = make_genome(i, EXAMM_MAX_DOUBLE, -EXAMM_MAX_DOUBLE);
         check(island.insert_genome(g) >= 0, "placeholder " + std::to_string(i) + " is inserted while initializing");
@@ -165,6 +182,9 @@ static IslandSpeciationStrategy* make_strategy(RNN_Genome* seed) {
     IslandSpeciationStrategy* strategy = new IslandSpeciationStrategy(
         1, 50, 0.7, 0.3, 0.0, seed, "", "", 0, 1, 0, 1000, false, false, false, "", 0, false
     );
+    if (seed->get_objective_policies().size() >= 2) {  // as generate_island_speciation_strategy_from_arguments
+        strategy->enable_multi_objective();
+    }
     std::function<void(int32_t, RNN_Genome*)> no_mutation = [](int32_t, RNN_Genome*) {};
     strategy->initialize_population(no_mutation);  // creates the islands, as EXAMM does before inserting
     return strategy;
@@ -178,7 +198,7 @@ static void test_archive(const string& directory) {
     IslandSpeciationStrategy* strategy = make_strategy(seed);
     for (int32_t i = 0; i < 60; i++) {
         RNN_Genome* g = make_genome(i, p[i].first, p[i].second);
-        g->set_validation_ls_sharpe(0.5 * i);
+        set_ls_sharpe(g, 0.5 * i);
         strategy->insert_genome(g);
         delete g;
     }
@@ -212,8 +232,14 @@ static void test_archive(const string& directory) {
     // with trading data configured: the reported daily long-short Sharpe in its own column (not an objective)
     TradingData data;
     data.stocks = {"A", "B"};
-    data.prices = {{100, 101}, {100, 99}};
-    data.costs = {{0, 0}, {0, 0}};
+    data.prices = {
+        {100, 101},
+        {100,  99}
+    };
+    data.costs = {
+        {0, 0},
+        {0, 0}
+    };
     set_validation_trading_data(data, 1);
     string with_ls = directory + "/with_ls";
     mkdir(with_ls.c_str(), 0755);
@@ -266,39 +292,39 @@ static void test_archive(const string& directory) {
 
 // --objectives mse,ls_sharpe: the second objective is the validation daily long-short Sharpe (higher is better)
 static void test_ls_sharpe_objective(const string& directory) {
-    vector<EvaluationMetric> objectives;
+    run_plan = plan_for("mse,ls_sharpe");
     check(
-        parse_evaluation_metric_list({"mse,ls_sharpe"}, objectives) && objectives.size() == 2
-            && objectives[1] == EvaluationMetric::LS_SHARPE,
-        "--objectives mse,ls_sharpe parses"
+        run_plan->is_multi_objective() && run_plan->objectives().size() == 2
+            && run_plan->objectives()[0]->metric_name() == "mse"
+            && run_plan->objectives()[1]->metric_name() == "ls_sharpe"
+            && run_plan->fitness_policy().metric_name() == "mse",
+        "--objectives mse,ls_sharpe: two objectives, fitness = the first (MSE)"
     );
-    EvaluationMetric m;
     check(
-        parse_evaluation_metric("LS_SHARPE", m) && m == EvaluationMetric::LS_SHARPE
-            && evaluation_metric_name(m) == "ls_sharpe" && is_valid_evaluation_metric(3),
-        "ls_sharpe: name, parsing and serialized value"
+        plan_for("MSE,LS_SHARPE")->objectives()[1]->name() == "validation_ls_sharpe",
+        "ls_sharpe: name and case-insensitive parsing"
     );
-    set_search_objectives(objectives);
 
     RNN_Genome* a = make_genome(0, 0.8, 0.30);
     RNN_Genome* b = make_genome(1, 0.9, 0.90);
     RNN_Genome* c = make_genome(2, 0.7, 0.00);
     RNN_Genome* nan_g = make_genome(3, 0.6, 0.50);
-    a->set_validation_ls_sharpe(1.5);
-    b->set_validation_ls_sharpe(1.0);   // worse MSE and worse Sharpe than a, though a higher return
-    c->set_validation_ls_sharpe(2.0);   // better on both
-    nan_g->set_validation_ls_sharpe(NAN);
+    set_ls_sharpe(a, 1.5);
+    set_ls_sharpe(b, 1.0);  // worse MSE and worse Sharpe than a, though a higher return
+    set_ls_sharpe(c, 2.0);  // better on both
+    set_ls_sharpe(nan_g, NAN);
     check(a->dominates(b) && !b->dominates(a), "ls_sharpe objective: dominance uses the Sharpe, not the return");
     check(c->dominates(a), "ls_sharpe objective: lower MSE and higher Sharpe dominates");
     vector<double> v = a->get_objective_values();
     check(v.size() == 2 && v[0] == 0.8 && v[1] == -1.5, "objective values: MSE, -LS Sharpe (both lower is better)");
     check(
-        nan_g->get_objective_value(EvaluationMetric::LS_SHARPE) == EXAMM_MAX_DOUBLE && !nan_g->dominates(c),
+        nan_g->get_objective_values()[1] == EXAMM_MAX_DOUBLE && !nan_g->dominates(c),
         "an undefined (NaN) LS Sharpe counts as the worst"
     );
-    a->set_fitness_metric(EvaluationMetric::LS_SHARPE);
+    a->set_fitness_policy(fitness_policy_from_name("ls_sharpe"));
     check(a->get_fitness() == -1.5, "ls_sharpe fitness = -LS Sharpe");
-    a->set_fitness_metric(EvaluationMetric::MSE);
+    a->set_evaluation_plan(*run_plan);
+    check(a->get_fitness() == 0.8, "back on the run's plan: fitness = MSE");
 
     // pareto_front.csv: the objectives first (Sharpe in its own units), then the return as a reported column
     RNN_Genome* seed = make_genome(999, EXAMM_MAX_DOUBLE, -EXAMM_MAX_DOUBLE);
@@ -337,9 +363,10 @@ static void test_ls_sharpe_objective(const string& directory) {
 }
 
 static void test_single_objective_unchanged() {
-    set_search_objectives({});
-    check(!is_multi_objective_search(), "no --objectives: single-objective search");
+    run_plan = evaluation_plan_from_arguments({"test"});
+    check(!run_plan->is_multi_objective(), "no --objectives: single-objective search");
     Island island(0, 3);
+    check(!island.is_multi_objective(), "islands are single-objective unless told otherwise");
     // a genome with a terrible return but the lowest MSE must rank first, as in the original EXAMM
     vector<std::pair<double, double> > p{
         {0.9,  0.5},
@@ -379,23 +406,17 @@ int main(int argc, char** argv) {
     weight_rules = new WeightRules();
     weight_rules->initialize_from_args(arguments);
 
-    vector<EvaluationMetric> objectives;
+    run_plan = plan_for("mse,return");
     check(
-        parse_evaluation_metric_list({"mse,return"}, objectives) && objectives.size() == 2
-            && objectives[0] == EvaluationMetric::MSE && objectives[1] == EvaluationMetric::RETURN,
+        run_plan->objectives().size() == 2 && run_plan->objectives()[0]->metric_name() == "mse"
+            && run_plan->objectives()[1]->metric_name() == "return",
         "--objectives mse,return parses"
     );
-    vector<EvaluationMetric> words;
+    shared_ptr<const EvaluationPlan> words = evaluation_plan_from_arguments({"test", "--objectives", "mse", "return"});
     check(
-        parse_evaluation_metric_list({"mse", "return"}, words) && words == objectives,
+        words->objectives().size() == 2 && words->objectives()[1]->metric_name() == "return",
         "--objectives mse return parses the same"
     );
-    vector<EvaluationMetric> bad;
-    check(
-        !parse_evaluation_metric_list({"mse,mse"}, bad) && !parse_evaluation_metric_list({"mse,rmse"}, bad),
-        "repeated or unknown objectives are rejected"
-    );
-    set_search_objectives(objectives);
 
     test_dominance();
     test_island_keeps_front();

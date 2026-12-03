@@ -94,6 +94,7 @@ IslandSpeciationStrategy::IslandSpeciationStrategy(
 void IslandSpeciationStrategy::initialize_population(function<void(int32_t, RNN_Genome*)>& mutate) {
     for (int32_t i = 0; i < number_of_islands; i++) {
         Island* new_island = new Island(i, max_island_size);
+        new_island->set_multi_objective(multi_objective);
         if (start_filled) {
             new_island->fill_with_mutated_genomes(seed_genome, seed_stirs, tl_epigenetic_weights, mutate);
         }
@@ -181,7 +182,7 @@ int32_t IslandSpeciationStrategy::insert_genome(RNN_Genome* genome) {
         new_global_best = true;
     }
     evaluated_genomes++;
-    if (is_multi_objective_search()) {
+    if (multi_objective) {
         update_pareto_archive(genome);
     }
     int32_t island = genome->get_group_id();
@@ -604,6 +605,13 @@ void IslandSpeciationStrategy::save_entire_population(string output_path) {
     }
 }
 
+void IslandSpeciationStrategy::enable_multi_objective() {
+    multi_objective = true;
+    for (Island* island : islands) {
+        island->set_multi_objective(true);
+    }
+}
+
 void IslandSpeciationStrategy::set_pareto_archive_size(int32_t size) {
     pareto_archive_size = size;
 }
@@ -680,17 +688,21 @@ void IslandSpeciationStrategy::save_pareto_archive(string output_path) {
     ofstream front(output_path + "/pareto_front.csv");
     // the objectives in their own units (return and LS Sharpe: higher is better), then, with trading data, the
     // trading scores that are NOT objectives (reported only): val_return, val_ls_sharpe
-    vector<EvaluationMetric> columns = get_search_objectives();
+    vector<shared_ptr<const FitnessPolicy> > columns = pareto_archive[0]->get_objective_policies();
     if (get_validation_trading_data() != nullptr) {
-        for (EvaluationMetric reported : {EvaluationMetric::RETURN, EvaluationMetric::LS_SHARPE}) {
-            if (std::find(columns.begin(), columns.end(), reported) == columns.end()) {
-                columns.push_back(reported);
+        for (const char* reported : {"return", "ls_sharpe"}) {
+            bool present = false;
+            for (const shared_ptr<const FitnessPolicy>& column : columns) {
+                present = present || column->metric_name() == reported;
+            }
+            if (!present) {
+                columns.push_back(fitness_policy_from_name(reported));
             }
         }
     }
     front << "genome_id";
-    for (EvaluationMetric metric : columns) {
-        front << ",val_" << evaluation_metric_name(metric);
+    for (const shared_ptr<const FitnessPolicy>& column : columns) {
+        front << ",val_" << column->metric_name();
     }
     front << ",enabled_nodes,enabled_edges,enabled_recurrent_edges" << endl;
     for (RNN_Genome* g : pareto_archive) {
@@ -700,17 +712,9 @@ void IslandSpeciationStrategy::save_pareto_archive(string output_path) {
         ofstream equations(name + ".txt");
         g->write_equations(equations);
         front << g->get_generation_id() << std::setprecision(10);
-        for (EvaluationMetric metric : columns) {
-            switch (metric) {
-                case EvaluationMetric::RETURN:
-                    front << "," << g->get_best_validation_return();
-                    break;
-                case EvaluationMetric::LS_SHARPE:
-                    front << "," << g->get_best_validation_ls_sharpe();
-                    break;
-                default:
-                    front << "," << g->get_objective_value(metric);
-            }
+        ValidationMetrics metrics = g->get_validation_metrics();
+        for (const shared_ptr<const FitnessPolicy>& column : columns) {
+            front << "," << column->reported_value(metrics);
         }
         front << "," << g->get_enabled_node_count() << "," << g->get_enabled_edge_count() << ","
               << g->get_enabled_recurrent_edge_count() << endl;

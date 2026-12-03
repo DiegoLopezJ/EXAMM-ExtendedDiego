@@ -5,6 +5,8 @@ using std::condition_variable;
 #include <iomanip>
 using std::setw;
 
+#include <memory>
+using std::shared_ptr;
 #include <mutex>
 using std::mutex;
 
@@ -20,6 +22,7 @@ using std::vector;
 #include "common/log.hxx"
 #include "common/process_arguments.hxx"
 #include "examm/examm.hxx"
+#include "rnn/evaluation.hxx"
 #include "rnn/generate_nn.hxx"
 #include "rnn/trading_metric.hxx"
 #include "time_series/time_series.hxx"
@@ -33,6 +36,7 @@ vector<string> arguments;
 EXAMM* examm;
 
 WeightUpdate* weight_update_method;
+shared_ptr<const EvaluationPlan> evaluation_plan;
 
 bool finished = false;
 
@@ -54,9 +58,9 @@ void examm_thread(int32_t id) {
 
         string log_id = "genome_" + to_string(genome->get_generation_id()) + "_thread_" + to_string(id);
         Log::set_id(log_id);
-        // genome->backpropagate(training_inputs, training_outputs, validation_inputs, validation_outputs);
         genome->backpropagate_stochastic(
-            training_inputs, training_outputs, validation_inputs, validation_outputs, weight_update_method
+            training_inputs, training_outputs, validation_inputs, validation_outputs, weight_update_method,
+            *evaluation_plan
         );
         Log::release_id(log_id);
 
@@ -99,6 +103,7 @@ int main(int argc, char** argv) {
     // validation trading return (--trading_file), needed by --checkpoint_metric / --fitness_metric return;
     // every rank loads it, since workers compute it after training
     configure_trading_from_arguments(arguments);
+    evaluation_plan = evaluation_plan_from_arguments(arguments);
 
     weight_update_method = new WeightUpdate();
     weight_update_method->generate_from_arguments(arguments);
@@ -107,6 +112,7 @@ int main(int argc, char** argv) {
     weight_rules->initialize_from_args(arguments);
 
     RNN_Genome* seed_genome = get_seed_genome(arguments, time_series_sets, weight_rules);
+    seed_genome->set_evaluation_plan(*evaluation_plan);
 
     examm = generate_examm_from_arguments(arguments, time_series_sets, weight_rules, seed_genome);
 

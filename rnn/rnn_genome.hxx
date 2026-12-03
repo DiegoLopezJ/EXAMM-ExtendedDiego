@@ -10,6 +10,9 @@ using std::ostream;
 #include <map>
 using std::map;
 
+#include <memory>
+using std::shared_ptr;
+
 #include <random>
 using std::minstd_rand0;
 using std::mt19937;
@@ -20,14 +23,13 @@ using std::uniform_real_distribution;
 using std::vector;
 
 #include "common/random.hxx"
-#include "evaluation_metric.hxx"
+#include "evaluation.hxx"
 #include "rnn.hxx"
 #include "rnn_edge.hxx"
 #include "rnn_node_interface.hxx"
 #include "rnn_recurrent_edge.hxx"
 #include "time_series/time_series.hxx"
 #include "trading_metric.hxx"
-#include "training_loss.hxx"
 #include "weights/weight_rules.hxx"
 #include "weights/weight_update.hxx"
 // #include "word_series/word_series.hxx"
@@ -66,20 +68,23 @@ class RNN_Genome {
     // validation net return of the trading rule at best_parameters (trading_metric.hxx); -EXAMM_MAX_DOUBLE when not
     // computed (no --trading_file), NaN when undefined
     double best_validation_return;
-    // daily long-short Sharpe of the same weights on the validation forecasts (trading_metric.hxx, reported only,
-    // not a search objective); NaN when not computed
+    // daily long-short Sharpe of the same weights on the validation forecasts (trading_metric.hxx); NaN when not
+    // computed
     double best_validation_ls_sharpe;
     vector<double> best_parameters;
     // multi-objective search: Pareto front + crowding term set by the island (lower is better); not serialized
     double selection_score;
 
-    // Three independent decisions (defaults reproduce the original MSE-only behavior):
-    const TrainingLoss* training_loss;   // what backpropagation minimizes (not owned)
-    EvaluationMetric checkpoint_metric;  // which epoch's weights are kept as best_parameters
-    EvaluationMetric fitness_metric;     // what get_fitness() returns, i.e. how evolution ranks the genome
+    // Policies are run-level configuration and deliberately do not participate
+    // in genome serialization.  MPI ranks reconstruct and attach the same
+    // immutable plan from their command-line arguments.
+    shared_ptr<const FitnessPolicy> fitness_policy;
+    // the search objectives of a multi-objective search (EvaluationPlan::objectives()); empty otherwise
+    vector<shared_ptr<const FitnessPolicy> > objective_policies;
 
-    void read_evaluation_policies(istream& bin_istream);
-    void write_evaluation_policies(ostream& bin_ostream);
+    // the validation trading scores (not policies) follow the genome's other data in its file
+    void read_validation_trading_scores(istream& bin_istream);
+    void write_validation_trading_scores(ostream& bin_ostream);
 
     minstd_rand0 generator;
 
@@ -172,26 +177,17 @@ class RNN_Genome {
 
     double get_fitness() const;
 
-    void set_training_loss(const TrainingLoss* _training_loss);
-    const TrainingLoss* get_training_loss() const;
-    void set_checkpoint_metric(EvaluationMetric metric);
-    EvaluationMetric get_checkpoint_metric() const;
-    void set_fitness_metric(EvaluationMetric metric);
-    EvaluationMetric get_fitness_metric() const;
-
-    // Checkpoint selection: keeps parameters as best_parameters if they improve the checkpoint metric on the
-    // validation data, recording both validation MSE and MAE of the kept weights. validation_mse is the validation
-    // MSE of parameters (already computed by the caller). Returns true if the parameters were kept.
-    bool update_checkpoint(
-        const vector<double>& parameters, double validation_mse,
-        const vector<vector<vector<double> > >& validation_inputs,
-        const vector<vector<vector<double> > >& validation_outputs
-    );
     double get_best_validation_softmax() const;
     double get_best_validation_mse() const;
     double get_best_validation_mae() const;
     double get_best_validation_return() const;
     double get_best_validation_ls_sharpe() const;
+    ValidationMetrics get_validation_metrics() const;
+    void set_validation_metrics(const ValidationMetrics& metrics);
+    void set_fitness_policy(shared_ptr<const FitnessPolicy> policy);
+    void set_evaluation_plan(const EvaluationPlan& plan);
+    // the attached search objectives (empty unless the plan has two or more)
+    const vector<shared_ptr<const FitnessPolicy> >& get_objective_policies() const;
 
     // RET forecasts of every validation series turned into raw-return forecasts and traded with the paper's
     // long-short rule (trading_metric.hxx, the process-wide validation trading data); the net return, e.g.
@@ -211,24 +207,17 @@ class RNN_Genome {
         const vector<double>& parameters, const vector<vector<vector<double> > >& inputs,
         const vector<vector<vector<double> > >& outputs, vector<vector<double> >& raw
     );
-    // the value of one validation metric, oriented so that lower is better (MSE, MAE, -return); unset metrics are
-    // EXAMM_MAX_DOUBLE (worst)
-    double get_objective_value(EvaluationMetric metric) const;
-    // the values of the search objectives (get_search_objectives()), lower is better
+    // the scores of the search objectives (get_objective_policies()), lower is better
     vector<double> get_objective_values() const;
     // multi-objective search: no worse than other on every search objective and better on at least one
     bool dominates(const RNN_Genome* other) const;
     double get_selection_score() const;
     void set_selection_score(double score);
-    // sets the recorded validation results of the kept weights (for tests and tools that score genomes elsewhere)
-    void set_validation_scores(double mse, double mae, double validation_return);
-    void set_validation_ls_sharpe(double ls_sharpe);
-
     // after training: the validation return of the kept weights (if trading data are configured), unless the
-    // checkpoint already tracked it, and their daily long-short Sharpe
+    // checkpoint policy already tracked it, and their daily long-short Sharpe
     void finish_validation_return(
         const vector<vector<vector<double> > >& validation_inputs,
-        const vector<vector<vector<double> > >& validation_outputs
+        const vector<vector<vector<double> > >& validation_outputs, const CheckpointPolicy& checkpoint_policy
     );
     // the inverse of the time series normalization, for output parameter output_index
     double denormalize_output(int32_t output_index, double value) const;
@@ -300,21 +289,16 @@ class RNN_Genome {
     void set_initial_parameters(vector<double> parameters);  // INFO: ADDED BY ABDELRAHMAN TO USE FOR TRANSFER LEARNING
     void apply_homeostasis(double downscale_factor);          // SHY: multiplicative weight downscaling
 
-    void get_analytic_gradient(
-        vector<RNN*>& rnns, const vector<double>& parameters, const vector<vector<vector<double> > >& inputs,
-        const vector<vector<vector<double> > >& outputs, double& mse, vector<double>& analytic_gradient, bool training
-    );
-
-    void backpropagate(
-        const vector<vector<vector<double> > >& inputs, const vector<vector<vector<double> > >& outputs,
-        const vector<vector<vector<double> > >& validation_inputs,
-        const vector<vector<vector<double> > >& validation_outputs, WeightUpdate* weight_update_method
-    );
-
     void backpropagate_stochastic(
         const vector<vector<vector<double> > >& inputs, const vector<vector<vector<double> > >& outputs,
         const vector<vector<vector<double> > >& validation_inputs,
         const vector<vector<vector<double> > >& validation_outputs, WeightUpdate* weight_update_method
+    );
+    void backpropagate_stochastic(
+        const vector<vector<vector<double> > >& inputs, const vector<vector<vector<double> > >& outputs,
+        const vector<vector<vector<double> > >& validation_inputs,
+        const vector<vector<vector<double> > >& validation_outputs, WeightUpdate* weight_update_method,
+        const EvaluationPlan& evaluation_plan
     );
 
     double get_softmax(

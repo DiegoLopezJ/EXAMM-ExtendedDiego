@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
         gen->set_best_parameters(w);
         gen->set_weights(w);
         double mse = gen->get_mse(w, vin, vout);
-        gen->set_validation_scores(mse, 0, 0);
+        gen->set_validation_metrics({mse, 0});
         // 1. forward fix: copy, write_equations-style resort, save and reload keep the network
         RNN_Genome* c = gen->copy();
         c->sort_nodes_by_depth();

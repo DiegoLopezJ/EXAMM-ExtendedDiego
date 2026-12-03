@@ -10,7 +10,7 @@ using std::vector;
 
 /**
  * The trading-return metric: the validation net return of the paper's Algorithm 1 (daily long-short), usable as
- * the checkpoint metric and/or the fitness (EvaluationMetric::RETURN). It reproduces Financial_toolbox's
+ * the checkpoint policy and/or the fitness (rnn/evaluation.hxx). It reproduces Financial_toolbox's
  * paper_long_short.py with stock.py's transaction costs (costs on both legs), so a genome's in-search return is the
  * number the Python backtest reports for the same forecasts.
  *
