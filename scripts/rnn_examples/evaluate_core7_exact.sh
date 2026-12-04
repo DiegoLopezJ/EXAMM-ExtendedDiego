@@ -48,6 +48,8 @@ REPEATS="${REPEATS:-15 16 17 18 19 20 21 22 23 24}"
 ONLY="${ONLY:-all}"
 PARETO_RUN="${PARETO_RUN:-core7_examm_ret_pareto}"   # e.g. core7_examm_ret_pareto_lssharpe (SECOND=ls_sharpe runs)
 PARALLEL="${SLURM_NTASKS:-8}"
+# a path given as `env VAR=~/...` (zsh does not expand ~ there) arrives with a literal ~
+EXAMM="${EXAMM/#\~/$HOME}"; REFACTOR="${REFACTOR/#\~/$HOME}"; EVALUATE="${EVALUATE/#\~/$HOME}"
 
 if [ ! -x "$EVALUATE" ]; then
     echo "no $EVALUATE -- build EXAMM-refactor first" >&2; exit 1
