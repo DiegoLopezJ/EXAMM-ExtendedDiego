@@ -7,8 +7,12 @@ Reads (results/):
   genome_frontier/pareto_search_trades.npz             its daily returns (for the 2022-2024 joined Sharpe / MDD)
   core7_main_repeats.csv, _repeats_table8.csv          core7_main_results.py --pareto (core7-ret, mean of the seeds)
   core7_main_benchmarks.csv                            your buy-and-hold / equal weight (optional)
+  core7_volatility_check_*.csv                         core7_volatility_check.py (optional: the Score vs test sheet)
 Writes results/core7_pareto_search.xlsx:
-  Summary          paper, core7-ret and the Pareto search per test year and 2022-2024 (return, Sharpe, MDD, IC)
+  Summary          paper, core7-ret and the Pareto search per test year and 2022-2024 (return, Sharpe, MDD, IC);
+                   Sharpe twice: over 2022-2024 joined, and the mean over the 12 panel-years (the poster's Sharpe)
+  Compare          core7_pareto_search_compare.py's T2 (what it prints to step8_compare.log): every metric as the
+                   mean over the runs / seeds, per test year, per panel and overall
   Per set          V1-V4 separately and averaged, per design and test year (paper's Table 7 style)
   Table 5          every panel and test year next to the paper's Table 5, with a bar chart
   Table 8          per panel, then averaged over V1-V4 (paper's Table 8 style)
@@ -17,6 +21,8 @@ Writes results/core7_pareto_search.xlsx:
   Model size       the chosen genomes' size, mean over the runs
   Pareto repeats   every run and test year: the Pareto choice and the two front ends
   Front genomes    every genome of every front: EXAMM's and Python's validation return, test scores
+  Score vs test    which validation score predicts test return / Sharpe / risk: mean within-panel-year Spearman
+                   (core7_volatility_check.py, this run's rows; left out when that CSV is missing)
   Notes            method and caveats
 Run on the Mac after core7_pareto_search_results.py and core7_main_results.py --pareto:
     cd ~/Financial_toolbox && python3 make_core7_pareto_search_workbook.py
@@ -33,7 +39,8 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from core7_genome_frontier import metrics
-from core7_pareto_search_compare import tests, val_vs_test
+from core7_pareto_search_compare import aggregated, tests, val_vs_test
+from core7_pareto_search_compare import load as load_compare
 
 RESULTS = Path(__file__).resolve().parent / "results"
 RUN = sys.argv[sys.argv.index("--run") + 1] if "--run" in sys.argv[:-1] else "core7_examm_ret_pareto"
@@ -136,6 +143,16 @@ def table8(design):
 
 
 T7 = {d: table7(d) for d in DESIGNS}
+
+# core7_pareto_search_compare.py's T2 (step8_compare.log): every metric as the mean over all rows (run x panel x year)
+T2 = aggregated(load_compare()[2])
+T2_NAME = {BASE: "core7-ret (mean of seeds)", **{label: f"Pareto search: {c}" for c, label in CHOICE_LABEL.items()}}
+t2_all = T2[T2["level"] == "overall"].set_index("experiment")
+
+
+def t2(design, col):
+    name = T2_NAME[design]
+    return float(t2_all.loc[name, col]) if name in t2_all.index else None
 T8 = {d: table8(d) for d in DESIGNS}
 
 
@@ -157,10 +174,15 @@ for d in DESIGNS:
     val = new[new["design"] == d]["val_return_%"].mean() if d != BASE else None
     rows.append({"Strategy": d, **{f"{y} return (%)": t.loc[y, "Average V1-V4"] for y in YEARS},
                  "Mean return (%)": t.loc["Mean", "Average V1-V4"], "Sharpe (2022-24)": t8(d, "Sharpe (2022-24)"),
+                 "Sharpe (mean of 12 panel-years)": t2(d, "sharpe"),
                  "Max drawdown (%)": t8(d, "MDD (%)"), "IC (Pearson)": t8(d, "IC (Pearson)"),
                  "Rank IC": t8(d, "Rank IC (Spearman)"), "Test MSE": sel["test_mse"].mean(),
                  "Validation return (%)": val})
 summary = pd.DataFrame(rows)
+cols = list(summary.columns)
+cols.remove("Sharpe (mean of 12 panel-years)")
+cols.insert(cols.index("Sharpe (2022-24)") + 1, "Sharpe (mean of 12 panel-years)")
+summary = summary[cols]
 
 # ---------------------------------------------------------------- Per set ----
 parts = []
@@ -211,6 +233,41 @@ for d in DESIGNS:
 table8_sheet = pd.concat(parts, ignore_index=True)
 table8_sheet = table8_sheet[[c for c in ["Design", "Portfolio", "Rank IC (Spearman)", "IC (Pearson)", "Net (%) mean of years",
                                          "Sharpe (2022-24)", "MDD (%)", "Sharpe sd over repeats"] if c in table8_sheet]]
+
+# ---------------------------------------------------------------- Compare (T2) ----
+compare = T2.rename(columns={"level": "Level", "experiment": "Strategy", "test_year": "Test year", "panel": "Panel",
+                             "total_return_%": "Return (%)", "sharpe": "Sharpe (mean of cells)",
+                             "max_dd_%": "Max drawdown (%)", "test_rank_ic": "Rank IC", "test_ic_pearson": "IC (Pearson)",
+                             "test_mse": "Test MSE"})
+compare["Max drawdown (%)"] = -compare["Max drawdown (%)"]
+compare = compare[["Level", "Test year", "Panel", "Strategy", "Return (%)", "Sharpe (mean of cells)", "Max drawdown (%)",
+                   "Rank IC", "IC (Pearson)", "Test MSE"]]
+compare["Level"] = pd.Categorical(compare["Level"], ["overall", "per test year", "per panel"])
+compare = compare.sort_values(["Level", "Test year", "Panel", "Strategy"]).reset_index(drop=True)
+compare["Level"] = compare["Level"].astype(str)
+
+# ---------------------------------------------------------------- Score vs test ----
+score_sheet, score_src = None, None
+for f in sorted(RESULTS.glob("core7_volatility_check_*.csv"), key=lambda f: f.stat().st_mtime, reverse=True):
+    if f.name.endswith("_genomes.csv"):
+        continue
+    t = pd.read_csv(f)
+    if "run" in t and (t["run"] == RUN).any():
+        score_sheet, score_src = t[t["run"] == RUN].copy(), f.name      # the newest file that has this run
+        break
+if score_sheet is not None:
+    order = ["test return %", "test Sharpe", "test volatility %", "test max drawdown %"]
+    score_sheet["test outcome"] = pd.Categorical(score_sheet["test outcome"],
+                                                 order + sorted(set(score_sheet["test outcome"]) - set(order)))
+    score_sheet = score_sheet.sort_values(["test outcome", "mean oriented Spearman"], ascending=[True, False])
+    score_sheet["test outcome"] = score_sheet["test outcome"].astype(str)
+    score_sheet = score_sheet[["test outcome", "validation score", "mean oriented Spearman", "groups positive", "groups",
+                               "p (sign test)", "top - bottom 20% (outcome units)"]]
+    score_sheet.columns = ["Test outcome", "Validation score", "Mean Spearman (oriented)", "Groups positive",
+                           "Groups", "p (sign test)", "Top - bottom 20% (outcome units)"]
+else:
+    print("!! no core7_volatility_check_*.csv with this run -- Score vs test sheet left out "
+          f"(run: python3 core7_volatility_check.py --run {RUN})")
 
 # ---------------------------------------------------------------- Tests ----
 T3 = tests(base, new).rename(columns={
@@ -288,6 +345,9 @@ notes = [
     "rebalanced only when the 10th-highest forecast is > 0 and the 10th-lowest < 0; forecasts converted to raw daily "
     "returns (x IQR + median); costs on both legs (corrected stock.py); capital 1000. Net return per test year = "
     "(C - C0) / C0, as the paper reports it.",
+    "Sharpe (mean of 12 panel-years), Summary and Compare: the Sharpe of each run's test year, averaged over all "
+    "runs, panels and years -- the Sharpe core7_pareto_search_compare.py prints (step8_compare.log, T2 overall) and the "
+    "poster reports. Sharpe (2022-24) instead joins each run's three test years into one series first.",
     "Sharpe (2022-24) and MDD: per panel and run (core7-ret: seed) over 2022-2024 joined, runs paired by repeat number "
     "across the folds, then the mean over the runs, then over V1-V4 (as core7_main.xlsx). IC (Pearson) is the paper's "
     "IC; Rank IC = mean daily cross-sectional Spearman correlation. Test MSE in raw daily-return units.",
@@ -313,6 +373,8 @@ notes = [
 # ---------------------------------------------------------------- write and format ----
 sheets = [("Summary", summary, "[L/S 10/10] Pareto EXAMM search (validation MSE and return) next to core7-ret and the "
                                "paper (test 2022-2024, retrain every year, costs on)"),
+          ("Compare", compare, "[L/S 10/10] core7_pareto_search_compare.py T2 (step8_compare.log): mean over the runs "
+                               "/ seeds, overall, per test year and per panel"),
           ("Per set", per_set, "[L/S 10/10] Net return (%) per panel set V1-V4 and their average, mean over the runs / seeds"),
           ("Table 5", table5, "[L/S 10/10] Net return (%) per panel (V1-V4) and test year: paper's Table 5 next to "
                               "core7-ret and the Pareto search (mean over the runs / seeds)"),
@@ -327,6 +389,10 @@ if size_sheet is not None:
 sheets += [("Pareto repeats", rep, "[L/S 10/10] Every run and test year: the Pareto choice and the two ends of its front"),
            ("Front genomes", fg, "[L/S 10/10] Every genome of every Pareto front: EXAMM's and Python's validation return, "
                                  "test scores")]
+if score_sheet is not None:
+    sheets.append(("Score vs test", score_sheet, f"[L/S 10/10] Validation score vs test outcome: mean Spearman within "
+                                                 f"the 12 panel-years, > 0 = better on validation -> better on test "
+                                                 f"({score_src}, run {RUN})"))
 var_s, var_c = RESULTS / f"{OUT}_variants_summary.csv", RESULTS / f"{OUT}_variants.csv"
 if var_s.exists() and var_c.exists():          # core7_pareto_search_variants.py (secondary analysis)
     vs = pd.read_csv(var_s).rename(columns={"variant": "Choice (SECONDARY: chosen after the main results)"})
@@ -352,7 +418,7 @@ wb = load_workbook(XLSX)
 titles = {name: title for name, _, title in sheets}
 MAIN_ROWS = (BASE, CHOICE_LABEL["Pareto choice"])
 NOT_NUMBERS = {"test year", "test yr", "repeat", "test year (fold)", "genome", "front size", "seeds core7-ret",
-               "runs pareto", "test days traded"}
+               "runs pareto", "test days traded", "groups", "groups positive"}
 for ws in wb.worksheets:
     hdr = 2 if ws.title in titles else 1
     if ws.title in titles:
@@ -375,7 +441,9 @@ for ws in wb.worksheets:
                 c.alignment = Alignment(wrap_text=True, vertical="center")
             is_num = isinstance(c.value, (int, float)) and not isinstance(c.value, bool)
             if is_num and h.strip().lower() not in NOT_NUMBERS:
-                if "MSE" in h:
+                if "Spearman" in h:
+                    c.number_format = "+0.0000;-0.0000"
+                elif "MSE" in h:
                     c.number_format = "[<0.01]0.000000;[<10]0.0000;0.00"
                 elif "IC" in h:
                     c.number_format = "+0.0000;-0.0000"
