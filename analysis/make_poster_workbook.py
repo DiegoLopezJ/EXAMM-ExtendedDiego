@@ -118,7 +118,7 @@ for _, row in T1.sort_values(["test_year", "panel"]).iterrows():
 last = r - 1
 poster_delta = {(2022, "V1"): -2.0, (2022, "V2"): -4.7, (2022, "V3"): -7.1, (2022, "V4"): 1.9,
                 (2023, "V1"): -6.5, (2023, "V2"): 4.0, (2023, "V3"): 8.4, (2023, "V4"): 0.9,
-                (2024, "V1"): 2.8, (2024, "V2"): 2.0, (2024, "V3"): 5.0, (2024, "V4"): 7.0}
+                (2024, "V1"): 2.8, (2024, "V2"): 2.0, (2024, "V3"): 5.0, (2024, "V4"): 7.1}
 for rr in range(first, last + 1):
     key = (ws.cell(rr, 1).value, ws.cell(rr, 2).value)
     if key in poster_delta:
